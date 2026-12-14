@@ -67,9 +67,19 @@ occupancy 0.46) changes from spheres to sticks beside the green calcium ion.
 
 [PDB 6HYJ](https://www.rcsb.org/structure/6HYJ) &middot; [Replay the views](scripts/demos/cartoon.pml)
 
-### Sticks
+### Sticks | Lipoyl-AMP and its electron density
 
-![Sticks Demo](assets/demo_sticks.png)
+The three dashed distances connect lipoyl-AMP to Asn83, Asn121, and Thr151
+in chain A of E. coli LplA. The closer view keeps the same orientation and
+shows the [PDBe 2Fo-Fc map](https://www.ebi.ac.uk/pdbe/coordinates/files/3a7r.ccp4)
+at 1 sigma within 1.6 angstroms of the ligand.
+
+<p align="center">
+  <img src="assets/demo_sticks.png" width="49%" alt="Lipoyl-AMP in teal and three LplA side chains in peach, with dashed distances">
+  <img src="assets/demo_sticks_detail.png" width="49%" alt="Blue experimental electron density mesh around the same lipoyl-AMP molecule">
+</p>
+
+[PDB 3A7R](https://www.rcsb.org/structure/3A7R) &middot; [Replay the views](scripts/demos/sticks.pml)
 
 ### Surface
 
