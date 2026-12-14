@@ -6,8 +6,10 @@ on:
     paths:
       - "configs/.pymolrc"
       - "configs/.pymolrc.py"
-      - "scripts/demos/*.pml"
+      - "scripts/demos/**"
       - "scripts/apbs/prepare_apbs.sh"
+      - "tests/check_demos.py"
+      - ".github/workflows/render-demos.yml"
   workflow_dispatch:
 
 jobs:
@@ -35,34 +37,48 @@ jobs:
 
       - name: Install PyMOL, APBS and PDB2PQR
         run: |
-          conda install -y pymol-open-source apbs pdb2pqr
+          conda install -y pymol-open-source apbs 'pdb2pqr>=3' pillow numpy
 
       - name: Generate APBS electrostatics
         run: |
           bash scripts/apbs/prepare_apbs.sh 2ewn A
 
-      - name: Render demos
+      - name: Render and verify the gallery
         env:
           PYMOLRC: ${{ github.workspace }}/configs/.pymolrc
+          PYTHONUNBUFFERED: "1"
         run: |
-          mkdir -p assets
+          set -euo pipefail
+          sha256sum "$PYMOLRC"
+          stamp=$(mktemp)
           for pml in scripts/demos/*.pml; do
             name=$(basename "$pml" .pml)
             echo "Rendering $name..."
-            xvfb-run -a pymol -cqxi -d "@${PYMOLRC}" "$pml"
+            pymol -kcqy -d "@${PYMOLRC}" "$pml"
+            # The checkout already contains PNGs. A skipped export must fail.
+            for file in "assets/demo_$name.png" "assets/demo_${name}_detail.png" "build/demos/$name.pse"; do
+              if [[ ! "$file" -nt "$stamp" ]]; then
+                echo "Missing or stale output: $file" >&2
+                exit 1
+              fi
+            done
           done
-          ls -la assets/
+          pymol -kcqy -d "@${PYMOLRC}" tests/check_demos.py
 
       - name: Commit rendered PNGs
         run: |
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add assets/*.png
+          git add -- assets/demo_*.png
           if git diff --staged --quiet; then
             echo "No PNG changes"
             echo "**No PNG changes**: re-rendered demos are byte-identical to the committed assets, so nothing was committed." >> "$GITHUB_STEP_SUMMARY"
           else
-            { echo "**Re-rendered PNGs committed:**"; git diff --staged --name-only | sed 's/^/- `/; s/$/`/'; } >> "$GITHUB_STEP_SUMMARY"
+            {
+              echo "**Updated gallery images**"
+              git diff --staged --name-only | sed 's/^/- /'
+            } >> "$GITHUB_STEP_SUMMARY"
             git commit -m "chore: re-render demos after config update"
             git push origin HEAD:${{ github.ref }}
           fi

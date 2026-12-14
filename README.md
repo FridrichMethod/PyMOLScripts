@@ -1,6 +1,6 @@
 # PyMOLScripts
 
-My PyMOL scripts
+PyMOL startup files and [five pairs of molecular views](#demos).
 
 ## Usage
 
@@ -53,6 +53,10 @@ To use the skill in another project, copy the
 
 ## Demos
 
+Each [gallery script](scripts/demos) generates two transparent PNGs and a
+PyMOL session. [Replay the gallery](#replay-the-gallery) to switch between
+the published views and their full structural context.
+
 ### Cartoon | From fold to sheet
 
 Follow chain A of human phosphoserine phosphatase from violet at the
@@ -69,9 +73,10 @@ occupancy 0.46) changes from spheres to sticks beside the green calcium ion.
 
 ### Sticks | Lipoyl-AMP and its electron density
 
-The three dashed distances connect lipoyl-AMP to Asn83, Asn121, and Thr151
-in chain A of E. coli LplA. The closer view keeps the same orientation and
-shows the [PDBe 2Fo-Fc map](https://www.ebi.ac.uk/pdbe/coordinates/files/3a7r.ccp4)
+From top to bottom, the dashes connect lipoyl-AMP to Asn121, Thr151, and
+Asn83 of E. coli LplA chain A. The corresponding heavy-atom distances are
+3.09, 2.76, and 3.12 angstroms. The closer view keeps the same orientation
+and shows the [PDBe 2Fo-Fc map](https://www.ebi.ac.uk/pdbe/coordinates/files/3a7r.ccp4)
 at 1 sigma within 1.6 angstroms of the ligand.
 
 <p align="center">
@@ -124,3 +129,39 @@ G3 and C18. Dashes trace the three base-pair contacts listed in 1EC6.
 </p>
 
 [PDB 1EC6](https://www.rcsb.org/structure/1EC6) &middot; [Replay the views](scripts/demos/na.pml)
+
+## Replay the gallery
+
+Run from the repository root with PyMOL on `PATH`. For a single pair,
+choose a script from the gallery. For example, to rebuild the cartoon
+views and open them later in `build/demos/cartoon.pse`, run
+
+```sh
+test -r "$HOME/.pymolrc" &&
+  pymol -kcqy -d "@$HOME/.pymolrc" scripts/demos/cartoon.pml
+```
+
+The first run fetches mmCIF coordinates and, for the sticks demo, a PDBe
+electron density map. PyMOL caches these inputs beside the sessions in
+`build/demos/`. The scripts replace their own outputs in `assets/` and
+`build/demos/`. Each ray-traced panel is 4 by 3 inches at 600 dpi.
+
+To rebuild all five pairs on Linux, install APBS, PDB2PQR 3.x, and curl.
+The [APBS preparation script](scripts/apbs/prepare_apbs.sh) uses Bash 4+
+and GNU sed. The final check needs NumPy and Pillow in PyMOL's Python.
+
+```bash
+(
+  set -e
+  sha256sum "$HOME/.pymolrc"
+  bash scripts/apbs/prepare_apbs.sh 2ewn A
+  for pml in scripts/demos/*.pml; do
+    pymol -kcqy -d "@$HOME/.pymolrc" "$pml"
+  done
+  pymol -kcqy -d "@$HOME/.pymolrc" tests/check_demos.py
+)
+```
+
+The check prints the PyMOL version, inspects both PNGs per demo, reopens
+the sessions, and compares the BirA cameras. Inspect the PNGs at print size
+and full resolution before using them.
