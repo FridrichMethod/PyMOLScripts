@@ -1,0 +1,3 @@
+interface:
+  display_name: "PyMOL Figures"
+  short_description: "Create and review reproducible PyMOL structure figures"

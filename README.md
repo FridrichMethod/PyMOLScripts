@@ -39,6 +39,18 @@ or, on Windows, the PowerShell line above with `-File $f -Force`. The command th
 
 Files installed before the record existed have none. The first run records them without stopping when they match the new upstream copy, or update them when they match the configs at commit `41785ca`, which is all that earlier installs wrote; any other unrecorded file counts as a local edit.
 
+## PyMOL figure skill
+
+Use [`$pymol-figures`](.agents/skills/pymol-figures/SKILL.md) in Codex to
+create or review structure figures with your existing `~/.pymolrc`. For example,
+
+> Use $pymol-figures to show both complexes at the same scale. Save the
+> PML, an interactive session, and two 600 dpi panels for a paper.
+
+To use the skill in another project, copy the
+[`pymol-figures` directory](.agents/skills/pymol-figures) into that project's
+`.agents/skills/`. The installers above manage only the PyMOL startup files.
+
 ## Demos
 
 ### Cartoon
