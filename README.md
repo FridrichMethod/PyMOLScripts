@@ -89,6 +89,15 @@ at 1 sigma within 1.6 angstroms of the ligand.
 
 ![APBS Demo](assets/demo_apbs.png)
 
-### Nucleic Acids
+### Nucleic acids | A hairpin and a single base pair
 
-![Nucleic Acids Demo](assets/demo_na.png)
+The NOVA-2 KH3 domain (chain A) holds a 20-nucleotide RNA hairpin (chain D).
+Teal marks nucleotides 1-10 and peach marks 11-20. The second view isolates
+G3 and C18. Dashes trace the three base-pair contacts listed in 1EC6.
+
+<p align="center">
+  <img src="assets/demo_na.png" width="49%" alt="Violet and blue KH3 domain beside a teal and peach RNA hairpin">
+  <img src="assets/demo_na_detail.png" width="49%" alt="Guanine 3 and cytosine 18 from RNA chain D with three dashed base-pair contacts">
+</p>
+
+[PDB 1EC6](https://www.rcsb.org/structure/1EC6) &middot; [Replay the views](scripts/demos/na.pml)
