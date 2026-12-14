@@ -53,9 +53,19 @@ To use the skill in another project, copy the
 
 ## Demos
 
-### Cartoon
+### Cartoon | From fold to sheet
 
-![Cartoon Demo](assets/demo_cartoon.png)
+Follow chain A of human phosphoserine phosphatase from violet at the
+N terminus to pink at the C terminus. The second view isolates the six
+central beta strands in their original positions. Phosphoserine (SEP 301,
+occupancy 0.46) changes from spheres to sticks beside the green calcium ion.
+
+<p align="center">
+  <img src="assets/demo_cartoon.png" width="49%" alt="Human phosphoserine phosphatase colored from violet to pink along chain A">
+  <img src="assets/demo_cartoon_detail.png" width="49%" alt="Six central beta strands with phosphoserine in sticks and calcium in green">
+</p>
+
+[PDB 6HYJ](https://www.rcsb.org/structure/6HYJ) &middot; [Replay the views](scripts/demos/cartoon.pml)
 
 ### Sticks
 
