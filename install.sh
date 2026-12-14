@@ -237,7 +237,7 @@ mine() {
 work=    # temporary directory inside $dir, created only when a file changes
 stage=   # download staging directory under $TMPDIR, set in download mode
 partial= # record being written
-# shellcheck disable=SC2317 # invoked by the EXIT trap
+# shellcheck disable=SC2317,SC2329 # invoked by the EXIT trap
 cleanup() {
     [ -z "$work" ] || rm -rf "$work"
     [ -z "$stage" ] || rm -rf "$stage"
