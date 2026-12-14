@@ -1,27 +1,29 @@
-# Real APBS electrostatics demo.
-# Inputs are produced by scripts/apbs/prepare_apbs.sh (pdb2pqr + apbs):
-#   scripts/apbs/2ewn.pqr  per-atom charges/radii
-#   scripts/apbs/2ewn.dx   Poisson-Boltzmann potential map (kT/e)
+# BirA | Run bash scripts/apbs/prepare_apbs.sh 2ewn A first.
+# The field comes from chain A alone. BTX is a positional reference only.
+@scripts/demos/common/bira.pml
+load scripts/apbs/2ewn.pqr, apbs_input
+load scripts/apbs/2ewn.dx, potential
+disable apbs_input
+disable potential
 
-# load the APBS-derived structure and potential map
-load scripts/apbs/2ewn.pqr, 2ewn
-load scripts/apbs/2ewn.dx, 2ewn_potential
+# Map the potential in kT/e onto the same surface used in surface.pml.
+ramp_new electrostatics, potential, [-5, 0, 5], [red, white, blue]
+set surface_color, electrostatics, chain_a
+show surface, chain_a
+view exterior, recall, animate=0
+disable electrostatics
+scene potential_surface, store, Surface potential (kT/e)   red -5   white 0   blue +5
+png assets/demo_apbs.png, width=2400, height=1800, dpi=600, ray=1
 
-# molecular surface coloured by electrostatic potential (-5 .. +5 kT/e)
-show surface, 2ewn
-ramp_new 2ewn_esp, 2ewn_potential, [-5, 0, 5], [red, white, blue]
-set surface_color, 2ewn_esp, 2ewn
+# Show the central surface through a window in residues 113-125 and 213-222.
+# The terminal regions switch to cartoons in their original component colors.
+view interior, recall, animate=0
+scene potential_context, store, Surface potential (kT/e)   red -5   white 0   blue +5
+hide surface, n_region or c_region or foreground
+show cartoon, n_region or c_region
+show spheres, analog
+scene potential_cutaway, store, Red -5 / white 0 / blue +5 kT/e on the surface only. BTX excluded from APBS.
+png assets/demo_apbs_detail.png, width=2400, height=1800, dpi=600, ray=1
 
-# set the view (same camera as scripts/demos/surface.pml)
-set_view (\
-    -0.278456718,    0.878569365,    0.388043523,\
-    -0.570280433,    0.173850223,   -0.802842677,\
-    -0.772814512,   -0.444850624,    0.452621192,\
-    -0.000000000,    0.000000000, -208.479782104,\
-     3.418830872,   47.872474670,  -38.216609955,\
-   164.367050171,  252.592514038,   20.000000000 )
-
-# render & save
-ray 1920, 1080
-png assets/demo_apbs.png
-quit
+scene potential_surface, recall, animate=0
+save build/demos/apbs.pse

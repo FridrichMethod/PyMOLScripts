@@ -81,13 +81,36 @@ at 1 sigma within 1.6 angstroms of the ligand.
 
 [PDB 3A7R](https://www.rcsb.org/structure/3A7R) &middot; [Replay the views](scripts/demos/sticks.pml)
 
-### Surface
+### Surface | Opening the BirA pocket
 
-![Surface Demo](assets/demo_surface.png)
+On the left, blue, mint, and peach mark residues 3-61, 62-270, and 271-320
+of BirA chain A. On the right, the center switches to cartoon. Hiding
+residues 113-125 (pink) and 213-222 (violet) reveals the corepressor
+analog BTX, shown as spheres with gold carbons.
 
-### APBS (Electrostatic Surface)
+<p align="center">
+  <img src="assets/demo_surface.png" width="49%" alt="BirA surface with blue and peach ends, a mint center and two highlighted loops">
+  <img src="assets/demo_surface_detail.png" width="49%" alt="The middle of BirA in cartoon with a gold-carbon BTX molecule between the surface lobes">
+</p>
 
-![APBS Demo](assets/demo_apbs.png)
+[PDB 2EWN](https://www.rcsb.org/structure/2EWN) &middot; [Replay the views](scripts/demos/surface.pml)
+
+### APBS | Electrostatic potential on the same surface
+
+Both views use the cameras above. **Red, white, and blue correspond to
+-5, 0, and +5 kT/e** on the surface. The cutaway keeps the central surface
+and shows the two ends as cartoons. The same two loops are hidden.
+
+APBS modeled chain A alone at 0.150 M ionic strength. PDB2PQR filled in
+five missing heavy atoms of Glu320 for the calculation. The displayed
+surface uses the deposited heavy atoms. BTX is shown only for orientation.
+
+<p align="center">
+  <img src="assets/demo_apbs.png" width="49%" alt="Red, white and blue electrostatic potential on the complete BirA chain A surface">
+  <img src="assets/demo_apbs_detail.png" width="49%" alt="Potential on the central surface with terminal cartoons and BTX as a positional reference">
+</p>
+
+[PDB 2EWN](https://www.rcsb.org/structure/2EWN) &middot; [Replay the views](scripts/demos/apbs.pml)
 
 ### Nucleic acids | A hairpin and a single base pair
 
