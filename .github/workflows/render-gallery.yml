@@ -1,0 +1,48 @@
+name: Render gallery
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "configs/.pymolrc"
+      - "scripts/gallery/**"
+      - "assets/gallery/**"
+      - "tests/check_gallery.py"
+      - ".github/workflows/render-gallery.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash -l {0}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: conda-incubator/setup-miniconda@v3
+        with:
+          activate-environment: pymol
+          channels: conda-forge,defaults
+          use-mamba: true
+
+      - name: Install the renderer and electrostatics tools
+        run: conda install -y pymol-open-source apbs 'pdb2pqr>=3,<4' pillow numpy
+
+      - name: Render and reopen all gallery sessions
+        run: python -u scripts/gallery/render.py
+
+      - name: Save images and sessions for visual review
+        uses: actions/upload-artifact@v7
+        with:
+          name: pymol-gallery
+          path: |
+            build/gallery/*/*.png
+            build/gallery/*/*.pse
+          if-no-files-found: error
+          retention-days: 14

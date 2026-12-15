@@ -21,7 +21,9 @@ class ApbsPreparation(unittest.TestCase):
         shutil.copyfile(Path(__file__).resolve().parents[1] / SCRIPT, self.root / SCRIPT)
         self.chain = "".join(f"ATOM  {i:5}  CA  ALA A{i:4}\n" for i in range(3, 321))
         self.source = self.root / "input.pdb"
-        self.source.write_text(self.chain + "ATOM    321  CA  ALA B   3\nHETATM  322  C   BTX A 501\n")
+        self.source.write_text(
+            self.chain + "ATOM    321  CA  ALA B   3\nHETATM  322  C   BTX A 501\n"
+        )
         self.stub("curl", 'cp "$FIXTURES/input.pdb" 2ewn.pdb')
         self.stub("pdb2pqr30", "cp 2ewn_chain.pdb 2ewn.pqr")
         self.stub("apbs", "exit 0")
@@ -34,6 +36,7 @@ class ApbsPreparation(unittest.TestCase):
     def prepare(self, *args):
         result = subprocess.run(
             ["bash", SCRIPT, *args],
+            check=False,
             cwd=self.root,
             env=dict(os.environ, FIXTURES=str(self.root), PATH=f"{self.root}:{os.environ['PATH']}"),
             capture_output=True,
