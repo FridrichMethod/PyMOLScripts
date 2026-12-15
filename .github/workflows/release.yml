@@ -1,0 +1,95 @@
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+concurrency: release-${{ github.ref }}
+
+jobs:
+  version:
+    if: github.event.created && !github.event.deleted && !github.event.forced
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require a stable version without leading zeros
+        run: |
+          number='(0|[1-9][0-9]*)'
+          [[ $GITHUB_REF_NAME =~ ^v$number\.$number\.$number$ ]]
+
+  ci:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+
+  gallery:
+    needs: version
+    uses: ./.github/workflows/render-gallery.yml
+
+  publish:
+    needs: [ci, gallery]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    # Keep project code and third-party actions out of the write-enabled job.
+    steps:
+      - name: Verify and publish the gallery from this run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.gallery.outputs.artifact_id }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          tag=$GITHUB_REF_NAME
+          zip="pymol-gallery-$tag.zip"
+
+          existing=$(gh api "$repo/releases?per_page=100" --paginate |
+            jq -r --arg tag "$tag" --arg zip "$zip" '
+              .[] | select(.tag_name == $tag) |
+              [.assets[] | select(.state == "uploaded") | .name] as $files |
+              if .draft then "draft"
+              elif ([$zip, $zip + ".sha256"] - $files) == [] then "complete"
+              else "incomplete" end')
+          if [[ $existing == complete ]]; then
+            echo "$tag is already published with both assets."
+            exit 0
+          elif [[ -n $existing ]]; then
+            echo "::error::Review the existing $existing release for $tag before retrying."
+            exit 1
+          fi
+
+          [[ $ARTIFACT_ID =~ ^[0-9]+$ ]]
+          artifact="$repo/actions/artifacts/$ARTIFACT_ID"
+          digest=$(gh api "$artifact" |
+            jq -er --arg id "$GITHUB_RUN_ID" --arg sha "$GITHUB_SHA" '
+              select(.name == "pymol-gallery" and (.workflow_run.id | tostring) == $id
+                     and .workflow_run.head_sha == $sha) | .digest')
+          gh api "$artifact/zip" > "$zip"
+          sha256sum "$zip" > "$zip.sha256"
+          read -r checksum _ < "$zip.sha256"
+          [[ $digest == "sha256:$checksum" ]]
+
+          raw='Accept: application/vnd.github.raw+json'
+          gh api "$repo/contents/scripts/gallery/index.json?ref=$GITHUB_SHA" -H "$raw" |
+            jq -r '.[] | .slug as $slug |
+              ("cover.png", (.scripts | to_entries[] | (.key + ".pse"), (.value[] + ".png"))) |
+              $slug + "/" + .' | sort > expected
+          unzip -Z1 "$zip" | sort > actual
+          diff -u expected actual
+
+          notes=".github/releases/$tag.md"
+          gh api "$repo/git/trees/$GITHUB_SHA?recursive=1" | jq -r '.tree[].path' > paths
+          extra=()
+          if grep -Fxq "$notes" paths; then
+            gh api "$repo/contents/$notes?ref=$GITHUB_SHA" -H "$raw" > notes.md
+            extra=(--notes-file notes.md)
+          fi
+
+          # Resolve annotated and lightweight tags to commits just before publication.
+          current=$(gh api "$repo/commits/refs/tags/$tag" | jq -er '.sha')
+          [[ $current == "$GITHUB_SHA" ]] || { echo "::error::Tag $tag moved."; exit 1; }
+          gh release create "$tag" "$zip" "$zip.sha256" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --target "$GITHUB_SHA" --generate-notes "${extra[@]}"

@@ -4,6 +4,7 @@ on:
   push:
     branches: [main, "ci/**"]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
@@ -24,6 +25,8 @@ jobs:
             python: python
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Show shells and download tools
         shell: bash
@@ -41,6 +44,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Check shell scripts
         run: |

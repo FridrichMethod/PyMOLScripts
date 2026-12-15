@@ -5,11 +5,19 @@ on:
     branches: [main]
     paths:
       - "configs/.pymolrc"
+      - "configs/.pymolrc.py"
       - "scripts/gallery/**"
       - "assets/gallery/**"
       - "tests/check_gallery.py"
+      - "tests/test_startup.py"
+      - "tests/test_style.py"
       - ".github/workflows/render-gallery.yml"
   workflow_dispatch:
+  workflow_call:
+    outputs:
+      artifact_id:
+        description: ID of the verified gallery ZIP
+        value: ${{ jobs.render.outputs.artifact_id }}
 
 permissions:
   contents: read
@@ -17,6 +25,8 @@ permissions:
 jobs:
   render:
     runs-on: ubuntu-latest
+    outputs:
+      artifact_id: ${{ steps.gallery.outputs.artifact-id }}
     defaults:
       run:
         shell: bash -l {0}
@@ -34,13 +44,22 @@ jobs:
       - name: Install the renderer and electrostatics tools
         run: conda install -y pymol-open-source apbs 'pdb2pqr>=3,<4' pillow numpy
 
+      - name: Check the startup files with Open-Source PyMOL
+        run: |
+          set -e
+          command -v pymol
+          python -m unittest discover -s tests -p 'test_startup.py' -v
+          python -m unittest discover -s tests -p 'test_style.py' -v
+
       - name: Render and reopen all gallery sessions
         run: python -u scripts/gallery/render.py
 
       - name: Save images and sessions for visual review
+        id: gallery
         uses: actions/upload-artifact@v7
         with:
           name: pymol-gallery
+          overwrite: true
           path: |
             build/gallery/*/*.png
             build/gallery/*/*.pse
