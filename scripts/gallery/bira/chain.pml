@@ -1,6 +1,6 @@
-# Use the same chain, surface geometry and two cameras for both 2EWN demos.
-@scripts/demos/common/setup.pml
-fetch 2ewn, bira, type=cif, path=build/demos, async=0
+# Load the deposited complex and share both cameras across the two color schemes.
+@scripts/gallery/common/setup.pml
+fetch 2ewn, bira, type=cif, path=build/gallery/inputs, async=0
 
 # Give chain A its own surface. Keep the deposited complex intact for BTX.
 create chain_a, bira and chain A and polymer.protein and present

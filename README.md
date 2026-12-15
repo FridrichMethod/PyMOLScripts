@@ -1,6 +1,62 @@
 # PyMOLScripts
 
-PyMOL startup files and [five pairs of molecular views](#demos).
+Recreate pastel molecular figures in PyMOL. Each script saves transparent 600 dpi PNGs and an interactive session.
+
+[Install](#usage) &middot; [Try a figure](#try-a-figure) &middot; [Render all](#render-the-gallery) &middot; [Codex skill](#pymol-figure-skill)
+
+## Gallery
+
+<p align="center">
+  <a href="scripts/gallery/kras-raf/"><img src="assets/gallery/kras-raf/cover.png" width="560" alt="Gray KRAS at a blue RAF1 interface with a lavender zinc-binding domain below"><br><b>Where KRAS meets RAF1</b></a> &middot; 6XHB<br>
+  <a href="scripts/gallery/kras-raf/view.pml">View script</a> &middot; <a href="#try-a-figure">Run this example</a>
+</p>
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <a href="scripts/gallery/zinc-fingers/"><img src="assets/gallery/zinc-fingers/cover.png" width="425" alt="Three gold zinc ions in lavender fingers around a teal DNA duplex"><br><b>Zinc fingers</b></a><br>
+      <sub>1AAY &middot; Zif268 and DNA</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="scripts/gallery/bira/"><img src="assets/gallery/bira/cover.png" width="425" alt="The gold ligand between the two surface lobes of BirA"><br><b>Pocket cutaway</b></a><br>
+      <sub>2EWN &middot; BirA</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <a href="scripts/gallery/nucleosome/"><img src="assets/gallery/nucleosome/cover.png" width="425" alt="Peach and coral DNA surfaces around eight pastel histone cartoons"><br><b>DNA wrapping</b></a><br>
+      <sub>1KX5 &middot; Nucleosome</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="scripts/gallery/nova-rna/"><img src="assets/gallery/nova-rna/cover.png" width="425" alt="Violet and blue KH3 beside a teal and peach RNA hairpin"><br><b>RNA hairpin</b></a><br>
+      <sub>1EC6 &middot; NOVA-2 KH3</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <a href="scripts/gallery/lpla/"><img src="assets/gallery/lpla/cover.png" width="425" alt="Blue electron density around a teal lipoyl-AMP molecule"><br><b>Ligand density</b></a><br>
+      <sub>3A7R &middot; Lipoyl-AMP</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="scripts/gallery/psph/"><img src="assets/gallery/psph/cover.png" width="425" alt="Pastel gradient along phosphoserine phosphatase from the N to the C terminus"><br><b>Trace a fold</b></a><br>
+      <sub>6HYJ &middot; Human PSPH</sub>
+    </td>
+  </tr>
+</table>
+
+## Try a figure
+
+Select any image for the full-size figures, script and a suggested edit.
+To recreate the featured complex, run this command from the repository root
+with PyMOL on your path. It leaves your startup files untouched.
+
+```sh
+pymol -kcqy -d "@configs/.pymolrc" scripts/gallery/kras-raf/view.pml
+```
+
+Open `build/gallery/kras-raf/view.pse` in PyMOL. Switch from `interface` to
+`strands` to hide the blue surface without moving the camera. Select
+`contacts` to see three distances between the two chains.
 
 ## Usage
 
@@ -51,117 +107,33 @@ To use the skill in another project, copy the
 [`pymol-figures` directory](.agents/skills/pymol-figures) into that project's
 `.agents/skills/`. The installers above manage only the PyMOL startup files.
 
-## Demos
+## Render the gallery
 
-Each [gallery script](scripts/demos) generates two transparent PNGs and a
-PyMOL session. [Replay the gallery](#replay-the-gallery) to switch between
-the published views and their full structural context.
+Run any guide's PML from the repository root. The command starts a fresh
+process with [the shared settings](configs/.pymolrc), skipping personal
+startup files and the Python hook. The first run downloads coordinates
+and, for [LplA](scripts/gallery/lpla/), the PDBe electron density map.
+PyMOL caches them in `build/gallery/inputs/`. Each run replaces its own PNG
+and PSE files in `build/gallery/<topic>/`. The original images are 2400 x
+1800 pixels (4 x 3 inches at 600 dpi).
 
-### Cartoon | From fold to sheet
-
-Follow chain A of human phosphoserine phosphatase from violet at the
-N terminus to pink at the C terminus. The second view isolates the six
-central beta strands in their original positions. Phosphoserine (SEP 301,
-occupancy 0.46) changes from spheres to sticks beside the green calcium ion.
-
-<p align="center">
-  <img src="assets/demo_cartoon.png" width="49%" alt="Human phosphoserine phosphatase colored from violet to pink along chain A">
-  <img src="assets/demo_cartoon_detail.png" width="49%" alt="Six central beta strands with phosphoserine in sticks and calcium in green">
-</p>
-
-[PDB 6HYJ](https://www.rcsb.org/structure/6HYJ) &middot; [Replay the views](scripts/demos/cartoon.pml)
-
-### Sticks | Lipoyl-AMP and its electron density
-
-From top to bottom, the dashes connect lipoyl-AMP to Asn121, Thr151, and
-Asn83 of E. coli LplA chain A. The corresponding heavy-atom distances are
-3.09, 2.76, and 3.12 angstroms. The closer view keeps the same orientation
-and shows the [PDBe 2Fo-Fc map](https://www.ebi.ac.uk/pdbe/coordinates/files/3a7r.ccp4)
-at 1 sigma within 1.6 angstroms of the ligand.
-
-<p align="center">
-  <img src="assets/demo_sticks.png" width="49%" alt="Lipoyl-AMP in teal and three LplA side chains in peach, with dashed distances">
-  <img src="assets/demo_sticks_detail.png" width="49%" alt="Blue experimental electron density mesh around the same lipoyl-AMP molecule">
-</p>
-
-[PDB 3A7R](https://www.rcsb.org/structure/3A7R) &middot; [Replay the views](scripts/demos/sticks.pml)
-
-### Surface | Opening the BirA pocket
-
-On the left, blue, mint, and peach mark residues 3-61, 62-270, and 271-320
-of BirA chain A. On the right, the center switches to cartoon. Hiding
-residues 113-125 (pink) and 213-222 (violet) reveals the corepressor
-analog BTX, shown as spheres with gold carbons.
-
-<p align="center">
-  <img src="assets/demo_surface.png" width="49%" alt="BirA surface with blue and peach ends, a mint center and two highlighted loops">
-  <img src="assets/demo_surface_detail.png" width="49%" alt="The middle of BirA in cartoon with a gold-carbon BTX molecule between the surface lobes">
-</p>
-
-[PDB 2EWN](https://www.rcsb.org/structure/2EWN) &middot; [Replay the views](scripts/demos/surface.pml)
-
-### APBS | Electrostatic potential on the same surface
-
-Both views use the cameras above. **Red, white, and blue correspond to
--5, 0, and +5 kT/e** on the surface. The cutaway keeps the central surface
-and shows the two ends as cartoons. The same two loops are hidden.
-
-APBS modeled chain A alone at 0.150 M ionic strength. PDB2PQR filled in
-five missing heavy atoms of Glu320 for the calculation. The displayed
-surface uses the deposited heavy atoms. BTX is shown only for orientation.
-
-<p align="center">
-  <img src="assets/demo_apbs.png" width="49%" alt="Red, white and blue electrostatic potential on the complete BirA chain A surface">
-  <img src="assets/demo_apbs_detail.png" width="49%" alt="Potential on the central surface with terminal cartoons and BTX as a positional reference">
-</p>
-
-[PDB 2EWN](https://www.rcsb.org/structure/2EWN) &middot; [Replay the views](scripts/demos/apbs.pml)
-
-### Nucleic acids | A hairpin and a single base pair
-
-The NOVA-2 KH3 domain (chain A) holds a 20-nucleotide RNA hairpin (chain D).
-Teal marks nucleotides 1-10 and peach marks 11-20. The second view isolates
-G3 and C18. Dashes trace the three base-pair contacts listed in 1EC6.
-
-<p align="center">
-  <img src="assets/demo_na.png" width="49%" alt="Violet and blue KH3 domain beside a teal and peach RNA hairpin">
-  <img src="assets/demo_na_detail.png" width="49%" alt="Guanine 3 and cytosine 18 from RNA chain D with three dashed base-pair contacts">
-</p>
-
-[PDB 1EC6](https://www.rcsb.org/structure/1EC6) &middot; [Replay the views](scripts/demos/na.pml)
-
-## Replay the gallery
-
-Run from the repository root with PyMOL on `PATH`. For a single pair,
-choose a script from the gallery. For example, to rebuild the cartoon
-views and open them later in `build/demos/cartoon.pse`, run
+Only the [BirA electrostatics](scripts/gallery/bira/) need APBS and PDB2PQR.
+To reproduce every panel on Linux, use Bash, curl and awk with the following
+conda environment.
 
 ```sh
-test -r "$HOME/.pymolrc" &&
-  pymol -kcqy -d "@$HOME/.pymolrc" scripts/demos/cartoon.pml
+conda create -n pymol-gallery -c conda-forge pymol-open-source apbs 'pdb2pqr>=3,<4' pillow numpy
+conda activate pymol-gallery
+python scripts/gallery/render.py
 ```
 
-The first run fetches mmCIF coordinates and, for the sticks demo, a PDBe
-electron density map. PyMOL caches these inputs beside the sessions in
-`build/demos/`. The scripts replace their own outputs in `assets/` and
-`build/demos/`. Each ray-traced panel is 4 by 3 inches at 600 dpi.
+The [renderer](scripts/gallery/render.py) follows the [gallery index](scripts/gallery/index.json).
+It checks fresh exports, [reopens the sessions](tests/check_gallery.py),
+compares matched cameras and creates small covers from the large images.
+The [render workflow](.github/workflows/render-gallery.yml) makes the
+images and sessions available as a downloadable artifact.
 
-To rebuild all five pairs on Linux, install APBS, PDB2PQR 3.x, and curl.
-The [APBS preparation script](scripts/apbs/prepare_apbs.sh) uses Bash 4+
-and GNU sed. The final check needs NumPy and Pillow in PyMOL's Python.
-
-```bash
-(
-  set -e
-  sha256sum "$HOME/.pymolrc"
-  bash scripts/apbs/prepare_apbs.sh 2ewn A
-  for pml in scripts/demos/*.pml; do
-    pymol -kcqy -d "@$HOME/.pymolrc" "$pml"
-  done
-  pymol -kcqy -d "@$HOME/.pymolrc" tests/check_demos.py
-)
-```
-
-The check prints the PyMOL version, inspects both PNGs per demo, reopens
-the sessions, and compares the BirA cameras. Inspect the PNGs at print size
-and full resolution before using them.
+Review each PNG at full resolution and each cover on light and dark
+backgrounds. Check for clipping, unexpected shading, occlusion and hidden
+contact endpoints. After review, copy only the approved PNGs, including
+`cover.png`, to the matching directory in [assets/gallery](assets/gallery/).

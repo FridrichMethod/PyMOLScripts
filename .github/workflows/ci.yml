@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   test:
-    name: Installer tests (${{ matrix.os }})
+    name: Offline tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -33,7 +33,7 @@ jobs:
           done
           ${{ matrix.python }} --version
 
-      - name: Run installer tests
+      - name: Check the installers and gallery
         run: ${{ matrix.python }} -m unittest discover -s tests -v
 
   shellcheck:
@@ -42,7 +42,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Check install.sh
+      - name: Check shell scripts
         run: |
           shellcheck --version
-          shellcheck install.sh
+          shellcheck install.sh scripts/gallery/bira/prepare_apbs.sh
