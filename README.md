@@ -1,73 +1,19 @@
 # PyMOLScripts
 
-Recreate pastel molecular figures in PyMOL. Each script saves transparent 600 dpi PNGs and an interactive session.
+A collection of PyMOL settings for molecular visualization and rendering.
 
-[Install](#usage) &middot; [Try a figure](#try-a-figure) &middot; [Download sessions](https://github.com/FridrichMethod/PyMOLScripts/releases) &middot; [Render all](#render-the-gallery) &middot; [Codex skill](#pymol-figure-skill)
-
-## Gallery
-
-<p align="center">
-  <a href="scripts/gallery/kras-raf/"><img src="assets/gallery/kras-raf/cover.png" width="560" alt="Gray KRAS at a blue RAF1 interface with a lavender zinc-binding domain below"><br><b>Where KRAS meets RAF1</b></a> &middot; 6XHB<br>
-  <a href="scripts/gallery/kras-raf/view.pml">View script</a> &middot; <a href="#try-a-figure">Run this example</a>
-</p>
-
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <a href="scripts/gallery/zinc-fingers/"><img src="assets/gallery/zinc-fingers/cover.png" width="425" alt="Three gold zinc ions in lavender fingers around a teal DNA duplex"><br><b>Zinc fingers</b></a><br>
-      <sub>1AAY &middot; Zif268 and DNA</sub>
-    </td>
-    <td align="center" width="50%">
-      <a href="scripts/gallery/bira/"><img src="assets/gallery/bira/cover.png" width="425" alt="The gold ligand between the two surface lobes of BirA"><br><b>Pocket cutaway</b></a><br>
-      <sub>2EWN &middot; BirA</sub>
-    </td>
-  </tr>
-  <tr>
-    <td align="center" width="50%">
-      <a href="scripts/gallery/nucleosome/"><img src="assets/gallery/nucleosome/cover.png" width="425" alt="Peach and coral DNA surfaces around eight pastel histone cartoons"><br><b>DNA wrapping</b></a><br>
-      <sub>1KX5 &middot; Nucleosome</sub>
-    </td>
-    <td align="center" width="50%">
-      <a href="scripts/gallery/nova-rna/"><img src="assets/gallery/nova-rna/cover.png" width="425" alt="Violet and blue KH3 beside a teal and peach RNA hairpin"><br><b>RNA hairpin</b></a><br>
-      <sub>1EC6 &middot; NOVA-2 KH3</sub>
-    </td>
-  </tr>
-  <tr>
-    <td align="center" width="50%">
-      <a href="scripts/gallery/lpla/"><img src="assets/gallery/lpla/cover.png" width="425" alt="Blue electron density around a teal lipoyl-AMP molecule"><br><b>Ligand density</b></a><br>
-      <sub>3A7R &middot; Lipoyl-AMP</sub>
-    </td>
-    <td align="center" width="50%">
-      <a href="scripts/gallery/psph/"><img src="assets/gallery/psph/cover.png" width="425" alt="Pastel gradient along phosphoserine phosphatase from the N to the C terminus"><br><b>Trace a fold</b></a><br>
-      <sub>6HYJ &middot; Human PSPH</sub>
-    </td>
-  </tr>
-</table>
-
-## Try a figure
-
-Select any image for the full-size figures, script and a suggested edit.
-To explore the scenes without rendering, download the gallery ZIP from
-[Releases](https://github.com/FridrichMethod/PyMOLScripts/releases),
-extract it and open `kras-raf/view.pse` in PyMOL.
-
-To recreate the featured complex, run this command from the repository root
-with PyMOL on your path. It leaves your startup files untouched.
-
-```sh
-pymol -kcqy -d "@configs/.pymolrc" scripts/gallery/kras-raf/view.pml
-```
-
-Open `build/gallery/kras-raf/view.pse` in PyMOL. Switch from `interface` to
-`strands` to hide the blue surface without moving the camera. Select
-`contacts` to see three distances between the two chains.
+[Install or update](#install-or-update) &middot; [Startup extras](#startup-extras) &middot; [Local edits](#local-edits) &middot; [Gallery](#gallery) &middot; [Codex skill](#pymol-figure-skill)
 
 ## Usage
 
-The [gallery examples](#try-a-figure) work without installing anything in
-your home directory. To use the same style every time you start PyMOL,
-install [the settings](configs/.pymolrc) and [the Python startup hook](configs/.pymolrc.py).
-The hook also checks for [optional online extras](#startup-extras).
+Install the two startup files to use these defaults whenever you open PyMOL.
+
+| File | What it does |
+| --- | --- |
+| [`.pymolrc`](configs/.pymolrc) | Sets the appearance of cartoons, sticks, surfaces and labels, along with lighting, antialiasing and ray tracing. |
+| [`.pymolrc.py`](configs/.pymolrc.py) | Loads ColorBrewer palettes and makes the PyMOL script repository available to Python. See [startup extras](#startup-extras) for network and offline options. |
+
+To preview the settings without changing your startup files, [try a gallery example](#try-a-figure).
 
 ### Install or update
 
@@ -179,19 +125,70 @@ forget that installation. Keep any personal files in `~/Pymol-script-repo`.
 The hook's disposable cache files are `pymolscripts/colorbrewer.json` and
 `.pymol_script_repo_last_update` under `$XDG_CACHE_HOME` or `~/.cache`.
 
-## PyMOL figure skill
+## Gallery
 
-Use [`$pymol-figures`](.agents/skills/pymol-figures/SKILL.md) in Codex to
-create or review structure figures with your existing `~/.pymolrc`. For example,
+These examples show the same [PyMOL settings](configs/.pymolrc) applied to
+different structures. Each example uses its own colors, selections and camera.
 
-> Use $pymol-figures to show both complexes at the same scale. Save the
-> PML, an interactive session, and two 600 dpi panels for a paper.
+[Try a figure](#try-a-figure) &middot; [Download sessions](https://github.com/FridrichMethod/PyMOLScripts/releases) &middot; [Render all](#render-the-gallery)
 
-To use the skill in another project, copy the
-[`pymol-figures` directory](.agents/skills/pymol-figures) into that project's
-`.agents/skills/`. The installers above manage only the PyMOL startup files.
+<p align="center">
+  <a href="scripts/gallery/kras-raf/"><img src="assets/gallery/kras-raf/cover.png" width="560" alt="Gray KRAS at a blue RAF1 interface with a lavender zinc-binding domain below"><br><b>Where KRAS meets RAF1</b></a> &middot; 6XHB<br>
+  <a href="scripts/gallery/kras-raf/view.pml">View script</a> &middot; <a href="#try-a-figure">Run this example</a>
+</p>
 
-## Render the gallery
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <a href="scripts/gallery/zinc-fingers/"><img src="assets/gallery/zinc-fingers/cover.png" width="425" alt="Three gold zinc ions in lavender fingers around a teal DNA duplex"><br><b>Zinc fingers</b></a><br>
+      <sub>1AAY &middot; Zif268 and DNA</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="scripts/gallery/bira/"><img src="assets/gallery/bira/cover.png" width="425" alt="The gold ligand between the two surface lobes of BirA"><br><b>Pocket cutaway</b></a><br>
+      <sub>2EWN &middot; BirA</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <a href="scripts/gallery/nucleosome/"><img src="assets/gallery/nucleosome/cover.png" width="425" alt="Peach and coral DNA surfaces around eight pastel histone cartoons"><br><b>DNA wrapping</b></a><br>
+      <sub>1KX5 &middot; Nucleosome</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="scripts/gallery/nova-rna/"><img src="assets/gallery/nova-rna/cover.png" width="425" alt="Violet and blue KH3 beside a teal and peach RNA hairpin"><br><b>RNA hairpin</b></a><br>
+      <sub>1EC6 &middot; NOVA-2 KH3</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <a href="scripts/gallery/lpla/"><img src="assets/gallery/lpla/cover.png" width="425" alt="Blue electron density around a teal lipoyl-AMP molecule"><br><b>Ligand density</b></a><br>
+      <sub>3A7R &middot; Lipoyl-AMP</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="scripts/gallery/psph/"><img src="assets/gallery/psph/cover.png" width="425" alt="Pastel gradient along phosphoserine phosphatase from the N to the C terminus"><br><b>Trace a fold</b></a><br>
+      <sub>6HYJ &middot; Human PSPH</sub>
+    </td>
+  </tr>
+</table>
+
+### Try a figure
+
+Select any image for the full-size figures, script and a suggested edit.
+To explore the scenes without rendering, download the gallery ZIP from
+[Releases](https://github.com/FridrichMethod/PyMOLScripts/releases),
+extract it and open `kras-raf/view.pse` in PyMOL.
+
+To recreate the featured complex, run this command from the repository root
+with PyMOL on your path. It leaves your startup files untouched.
+
+```sh
+pymol -kcqy -d "@configs/.pymolrc" scripts/gallery/kras-raf/view.pml
+```
+
+Open `build/gallery/kras-raf/view.pse` in PyMOL. Switch from `interface` to
+`strands` to hide the blue surface without moving the camera. Select
+`contacts` to see three distances between the two chains.
+
+### Render the gallery
 
 Run any guide's PML from the repository root. The command starts a fresh
 process with [the shared settings](configs/.pymolrc), skipping personal
@@ -222,6 +219,18 @@ Review each PNG at full resolution and each cover on light and dark
 backgrounds. Check for clipping, unexpected shading, occlusion and hidden
 contact endpoints. After review, copy only the approved PNGs, including
 `cover.png`, to the matching directory in [assets/gallery](assets/gallery/).
+
+## PyMOL figure skill
+
+Use [`$pymol-figures`](.agents/skills/pymol-figures/SKILL.md) in Codex to
+create or review structure figures with your existing `~/.pymolrc`. For example,
+
+> Use $pymol-figures to show both complexes at the same scale. Save the
+> PML, an interactive session, and two 600 dpi panels for a paper.
+
+To use the skill in another project, copy the
+[`pymol-figures` directory](.agents/skills/pymol-figures) into that project's
+`.agents/skills/`. The installers above manage only the PyMOL startup files.
 
 ## Releases
 
