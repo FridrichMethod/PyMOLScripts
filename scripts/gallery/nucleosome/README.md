@@ -1,7 +1,9 @@
 # DNA around histones
 
-In [PDB 1KX5](https://www.rcsb.org/structure/1KX5), 147 base pairs of DNA wind
-around eight histones. The two views use the same coordinates.
+[Gallery](../../../README.md#gallery) &middot; [PDB 1KX5](https://www.rcsb.org/structure/1KX5) &middot; [view.pml](view.pml) &middot; [Replay](#replay)
+
+A 147-base-pair DNA duplex winds around eight histones. Both views use
+the same coordinates.
 
 [![Peach and coral DNA surfaces wrap around four pairs of histones in shades of green, blue and violet.](../../../assets/gallery/nucleosome/core.png)](../../../assets/gallery/nucleosome/core.png)
 
@@ -43,5 +45,3 @@ at 2400 x 1800 pixels and 600 dpi.
 
 **Try an edit.** Change `champagne` to `marmalade` in the first
 `set surface_color` command to deepen the peach on chain I.
-
-[Gallery](../../../README.md#gallery)

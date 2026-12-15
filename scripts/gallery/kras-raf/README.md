@@ -1,7 +1,9 @@
 # Where KRAS meets RAF1
 
-In [PDB 6XHB](https://www.rcsb.org/structure/6XHB), wild-type KRAS and the
-RAS-binding domain of RAF1 each contribute one strand to an antiparallel pair.
+[Gallery](../../../README.md#gallery) &middot; [PDB 6XHB](https://www.rcsb.org/structure/6XHB) &middot; [view.pml](view.pml) &middot; [Replay](#replay)
+
+Wild-type KRAS and the RAS-binding domain of RAF1 each contribute one strand
+to an [antiparallel pair](https://doi.org/10.1038/s41467-021-21422-x).
 Hide the blue surface to trace the shared beta sheet across the interface.
 
 <p align="center">
@@ -11,7 +13,7 @@ Hide the blue surface to trace the shared beta sheet across the interface.
 
 **Left.** The patch shows residues in the RAF1 RAS-binding domain (B55-131)
 with at least one atom within 5 angstroms of KRAS. GNP, the nucleotide
-analog at A201, appears as sticks beside magnesium (A202, green). Two zinc
+analog at A201, appears as sticks beside magnesium (A202, teal sphere). Two zinc
 ions (B203 and B204, gold) sit in the lavender cysteine-rich domain of RAF1.
 
 **Right.** The camera stays fixed as the surface disappears. Follow the teal
@@ -50,6 +52,3 @@ higher-occupancy conformer at split sites on a display copy.
 
 **Try it.** Change `within 5` to `within 4` in the `rbd_rim` selection
 and rerun the script to narrow the patch without changing the camera.
-
-[Gallery](../../../README.md#gallery) &middot;
-[Structural study](https://doi.org/10.1038/s41467-021-21422-x)

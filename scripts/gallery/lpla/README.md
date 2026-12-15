@@ -1,6 +1,6 @@
 # Ligand density
 
-[Gallery](../../../README.md#gallery) &middot; [PDB 3A7R](https://www.rcsb.org/structure/3A7R) &middot; [PyMOL script](view.pml) &middot; **[Full-size density image](../../../assets/gallery/lpla/density.png)**
+[Gallery](../../../README.md#gallery) &middot; [PDB 3A7R](https://www.rcsb.org/structure/3A7R) &middot; [view.pml](view.pml) &middot; [Replay](#replay) &middot; **[Full-size density image](../../../assets/gallery/lpla/density.png)**
 
 Follow lipoyl-AMP from the pocket of *E. coli* lipoate-protein ligase A
 to the electron density around the ligand. The two yellow sulfur atoms

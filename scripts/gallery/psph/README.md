@@ -1,6 +1,6 @@
 # From fold to sheet
 
-[Gallery](../../../README.md#gallery) &middot; [PDB 6HYJ](https://www.rcsb.org/structure/6HYJ) &middot; [view.pml](view.pml)
+[Gallery](../../../README.md#gallery) &middot; [PDB 6HYJ](https://www.rcsb.org/structure/6HYJ) &middot; [view.pml](view.pml) &middot; [Replay](#replay)
 
 In human phosphoserine phosphatase, residues 16-20 (blue) and 174-178
 (peach) sit side by side in a parallel beta sheet. Use the colors to find

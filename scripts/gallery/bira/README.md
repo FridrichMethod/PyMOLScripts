@@ -1,7 +1,9 @@
 # Inside the BirA pocket
 
-Two loops cover the corepressor analog biotinol-5'-AMP (BTX 501) in
-[PDB 2EWN](https://www.rcsb.org/structure/2EWN). Both cutaways hide residues
+[Gallery](../../../README.md#gallery) &middot; [PDB 2EWN](https://www.rcsb.org/structure/2EWN) &middot; [surface.pml](surface.pml) &middot; [apbs.pml](apbs.pml) &middot; [Replay](#replay)
+
+Two loops cover the corepressor analog biotinol-5'-AMP
+([BTX](https://www.rcsb.org/ligand/BTX) 501). Both cutaways hide residues
 113-125 and 213-222 of *E. coli* BirA chain A to reveal BTX as spheres with
 gold carbons. Compare the rows within each column at the same angle and scale.
 
@@ -16,8 +18,11 @@ center switches to cartoon. Each end uses a separate copy of chain A so the
 hidden loops do not tint the edges of its surface.
 
 **Bottom row.** The center retains its surface and the ends switch to cartoon.
-On the surface, **red, white and blue mark -5, 0 and +5 kT/e**. APBS used
-the linearized Poisson-Boltzmann equation with AMBER charges and radii for
+PyMOL [samples the potential](https://pymolwiki.org/index.php/Surface_ramp_above_mode)
+one solvent radius (1.4 angstroms) above the molecular surface. White marks
+zero. The scale saturates at **-5 kT/e (red)** and **+5 kT/e (blue)**.
+
+APBS used the linearized Poisson-Boltzmann equation with AMBER charges and radii for
 chain A alone at 0.150 M ionic strength and 298.15 K. BTX marks the ligand
 position and was excluded from the calculation. PDB2PQR supplied five missing
 heavy atoms of Glu320 for APBS. The surface uses the deposited coordinates.
@@ -35,8 +40,8 @@ For [apbs.pml](apbs.pml), [prepare the map](prepare_apbs.sh) with Bash, curl,
 awk, PDB2PQR 3.x and APBS, then render the second row.
 
 ```sh
-bash scripts/gallery/bira/prepare_apbs.sh
-pymol -kcqy -d "@configs/.pymolrc" scripts/gallery/bira/apbs.pml
+bash scripts/gallery/bira/prepare_apbs.sh &&
+  pymol -kcqy -d "@configs/.pymolrc" scripts/gallery/bira/apbs.pml
 ```
 
 Open `build/gallery/bira/surface.pse` or `build/gallery/bira/apbs.pse`.
@@ -45,5 +50,3 @@ Switch from `region_context` to `cutaway` or from `potential_context` to
 
 **Try it.** To see individual bonds in BTX, replace
 `show spheres, analog` with `show sticks, analog` in either script and rerun it.
-
-[Gallery](../../../README.md#gallery)

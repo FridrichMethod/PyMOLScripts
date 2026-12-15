@@ -1,11 +1,11 @@
 # An RNA hairpin
 
-[Gallery](../../../README.md#gallery) &middot; [PDB 1EC6](https://www.rcsb.org/structure/1EC6) &middot; [PyMOL script](view.pml)
+[Gallery](../../../README.md#gallery) &middot; [PDB 1EC6](https://www.rcsb.org/structure/1EC6) &middot; [view.pml](view.pml) &middot; [Replay](#replay)
 
 The NOVA-2 KH3 domain recognizes the
 [UCAC sequence in an RNA loop](https://pubmed.ncbi.nlm.nih.gov/10676814/).
-Follow the RNA
-(author chain D) from teal nucleotides 1-10 to peach nucleotides 11-20.
+Follow the RNA (author chain D) from teal nucleotides 1-10 to peach
+nucleotides 11-20.
 The blue and violet ribbons belong to the protein (author chain A).
 
 <p align="center">
