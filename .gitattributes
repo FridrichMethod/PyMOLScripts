@@ -5,6 +5,7 @@
 
 # The PyMOL configs are stored with CRLF. -text keeps their bytes exactly as
 # committed in every checkout, so installing from a clone writes the same bytes
-# as downloading them from raw.githubusercontent.com.
-configs/.pymolrc -text
-configs/.pymolrc.py -text
+# as downloading them from raw.githubusercontent.com. Treat CR in these two
+# files as part of the line ending during Git whitespace checks.
+configs/.pymolrc -text whitespace=cr-at-eol
+configs/.pymolrc.py -text whitespace=cr-at-eol
