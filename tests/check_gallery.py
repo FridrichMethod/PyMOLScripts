@@ -1,7 +1,7 @@
 """Check gallery PNGs and reopen each PyMOL session under the repository settings."""
 
 import json
-from math import isclose
+from math import dist, isclose
 from pathlib import Path
 
 import numpy as np
@@ -74,6 +74,38 @@ VISIBLE_OBJECTS = {
     "lpla/density": ("density", "object:mesh"),
 }
 
+# Author chain/residue/atom and heavy-atom distances in angstroms, rounded
+# as in the guides. The three G3-C18 pairs are from 1EC6 hydrog19-21.
+CONTACTS = {
+    "span": (
+        ("A/GLU`37/O", "B/VAL`69/N", 3.02),
+        ("A/ASP`38/OD1", "B/THR`68/OG1", 2.63),
+        ("A/SER`39/N", "B/ARG`67/O", 3.05),
+    ),
+    "metal_links": (
+        ("A/ZN`202/ZN", "A/CYS`140/SG", 2.25),
+        ("A/ZN`202/ZN", "A/HIS`157/NE2", 2.07),
+        ("A/ZN`202/ZN", "A/CYS`137/SG", 2.28),
+        ("A/ZN`202/ZN", "A/HIS`153/NE2", 2.06),
+    ),
+    "recognition_links": (
+        ("D/C`13/N3", "A/ARG`54/NH1", 3.03),
+        ("D/C`13/O2", "A/ARG`54/NH2", 3.17),
+        ("D/A`14/N6", "A/ILE`41/O", 2.61),
+        ("D/A`14/N1", "A/ILE`41/N", 2.83),
+    ),
+    "base_links": (
+        ("D/G`3/N1", "D/C`18/N3", 3.03),
+        ("D/G`3/N2", "D/C`18/O2", 2.84),
+        ("D/G`3/O6", "D/C`18/N4", 3.27),
+    ),
+    "contact_lines": (
+        ("A/ASN`121/ND2", "A/LAQ`401/O1P", 3.09),
+        ("A/THR`151/OG1", "A/LAQ`401/N1", 2.76),
+        ("A/ASN`83/OD1", "A/LAQ`401/N6", 3.12),
+    ),
+}
+
 MATCHED_VIEWS = (
     ("kras-raf", "interface", "strands"),
     ("kras-raf", "contact_context", "contacts"),
@@ -125,6 +157,51 @@ def check_apbs():
         raise ValueError("The prepared APBS chain and deposited chain A are in different frames")
 
 
+def check_contacts(name):
+    # PyMOL can keep a measurement enabled while hiding its dashes.
+    if (
+        cmd.repres["dashes"] not in cmd.get_vis()[name][2]
+        or cmd.get_setting_float("dash_transparency", name) >= 1
+    ):
+        raise ValueError(f"{name} has hidden dashes")
+
+    # Gallery measurements use the deposited frame. A display transform
+    # would move the dashes without changing their saved endpoints below.
+    if cmd.get_object_ttt(name) is not None:
+        raise ValueError(f"{name} has an unexpected display transform")
+
+    # get_distance measures atoms afresh. In the partial session, object
+    # data [5] holds the measurement states [2]. Our single state stores
+    # the endpoints [1] as two XYZ triples per contact.
+    (obj,) = cmd.get_session(name, partial=1, binary=0, compress=0)["names"]
+    (state,) = obj[5][2]
+    pairs = np.asarray(state[1] or []).reshape(-1, 2, 3)
+    expected = CONTACTS[name]
+    if len(pairs) != len(expected):
+        raise ValueError(f"{name} contact count is {len(pairs)}, expected {len(expected)}")
+
+    for first, second, length in expected:
+        # KRAS shows sticks on a display copy. Match the visible endpoints
+        # regardless of the order in which PyMOL stored the pair.
+        points = []
+        for atom in (first, second):
+            coords = cmd.get_coords(
+                f"{atom} and enabled and (rep sticks or rep nb_spheres)", state=1
+            )
+            if coords is None or len(coords) != 1:
+                raise ValueError(f"{name} needs one visible {atom}")
+            points.append(coords[0])
+        if not any(
+            np.allclose(pair, order, atol=0.002, rtol=0)
+            for pair in pairs
+            for order in (points, points[::-1])
+        ):
+            raise ValueError(f"{name} is missing the contact between {first} and {second}")
+        actual = dist(*points)
+        if not isclose(actual, length, abs_tol=0.005):
+            raise ValueError(f"{name} {first} to {second} measures {actual:.3f}, expected {length}")
+
+
 def check_panel(key):
     check_image(Path("build/gallery") / f"{key}.png")
     for selection, expected in VISIBLE_ATOMS[key].items():
@@ -135,6 +212,8 @@ def check_panel(key):
         name, kind = VISIBLE_OBJECTS[key]
         if name not in cmd.get_names("objects", enabled_only=1) or cmd.get_type(name) != kind:
             raise ValueError(f"{key} is missing the visible {kind} {name}")
+        if kind == "object:measurement":
+            check_contacts(name)
     if key in ("bira/potential", "bira/pocket"):
         check_apbs()
     if key == "lpla/density":
