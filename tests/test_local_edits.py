@@ -1,12 +1,10 @@
 """Tests for the local-edit guard of install.sh and install.ps1.
 
-Each installer keeps a copy of what it last wrote (the record) and, before
-writing anything, classifies both files: absent or a dangling link is
-installed; equal to the new upstream is left alone and only recorded; equal,
-ignoring CR, to the new upstream, to the record or (with no record, in
-download mode) to the configs at the installer's legacy ref is updated;
-anything else is a local edit, which stops the run with exit 3 and writes
-nothing unless --force (-Force) is given.
+Each installer checks both files before writing. Missing files and dangling
+links are replaced. An exact upstream match is left alone and recorded.
+Updates accept matches to the record or upstream, known unrecorded historical
+pairs and the download-mode legacy fallback, allowing LF or CRLF. Other local edits
+stop the run with exit 3 and no writes unless --force (-Force) is given.
 
 Run from the repository root:  python3 -m unittest discover -s tests -v
 """
@@ -23,7 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from support import (  # noqa: E402
+from support import (
     CAN_CHMOD,
     NAMES,
     OLD_MTIME,
@@ -40,6 +38,31 @@ from support import (  # noqa: E402
 )
 
 BACKUP = re.compile(r"^(\.pymolrc(?:\.py)?)\.local-(\d{14})(?:-\d+)?$")
+
+
+def historical_pairs():
+    """Reconstruct the original config pairs without a Git history or network."""
+    fixtures = REPO / "tests" / "fixtures" / "v0.1.0"
+    rc = (fixtures / "pymolrc.txt").read_bytes()
+    hook = (fixtures / "pymolrc.py.txt").read_bytes()
+    pairs = {"v0.1.0": {".pymolrc": rc, ".pymolrc.py": hook}}
+
+    # Keep one LF copy of each file and apply the small historical changes.
+    rc = rc.replace(b"ray_trace_depth_factor, 1\n", b"ray_trace_depth_factor, 1.2\n")
+    rc = rc.replace(b"ray_trace_fog_start, 0.6", b"ray_trace_fog_start, 0.4")
+    rc = rc.replace(b"set transparency, 0.5\n", b"")
+    hook = hook.replace(
+        b'    js_text = urllib.request.urlopen(url).read().decode("utf-8")\n',
+        b"    try:\n"
+        b'        js_text = urllib.request.urlopen(url, timeout=5).read().decode("utf-8")\n'
+        b"    except Exception as exc:\n"
+        b'        print(f"Warning: unable to load ColorBrewer palettes ({exc}). Skipping.")\n'
+        b"        return\n",
+    )
+    pairs["v0.1.1"] = {".pymolrc": rc, ".pymolrc.py": hook}
+    rc = rc.replace(b"backface_cull, 1", b"backface_cull, 0")
+    pairs["41785ca"] = {".pymolrc": rc, ".pymolrc.py": hook}
+    return pairs
 
 
 class LocalEditContract(InstallerBase):
@@ -83,6 +106,12 @@ class LocalEditContract(InstallerBase):
             PYMOLSCRIPTS_REF="wrongref",
             PYMOLSCRIPTS_BASE_URL=f"{self.server.base_url}/wrong",
         )
+
+    def run_override(self, line):
+        self.publish_installers()
+        result = self.run_hint(line, env=self.override_env())
+        self.assertEqual(result.returncode, 0, self.describe(result))
+        return result
 
     # --- recording ----------------------------------------------------------
 
@@ -156,6 +185,14 @@ class LocalEditContract(InstallerBase):
         self.assert_installed(self.prefix, self.v2)
         self.assert_recorded(self.prefix, self.v2)
 
+    def test_embedded_carriage_return_is_a_local_edit(self):
+        self.install_v1_then_publish_v2()
+        edited = self.v1[".pymolrc"].replace(b"set ", b"set\r ")
+        (self.prefix / ".pymolrc").write_bytes(edited)
+        self.stopped(self.lone(), self.prefix_flag, str(self.prefix))
+        self.assertEqual((self.prefix / ".pymolrc").read_bytes(), edited)
+        self.assert_recorded(self.prefix, self.v1)
+
     def test_line_ending_only_difference_from_upstream_restores_the_file(self):
         self.server.publish("testref", self.v1)
         self.seed(self.prefix, {name: body.replace(b"\r", b"") for name, body in self.v1.items()})
@@ -164,7 +201,65 @@ class LocalEditContract(InstallerBase):
         self.assert_installed(self.prefix, self.v1)
         self.assert_recorded(self.prefix, self.v1)
 
-    # --- the legacy ref ---------------------------------------------------
+    # --- historical installs and the legacy ref ---------------------------
+
+    def test_unrecorded_historical_pairs_upgrade_without_legacy_downloads(self):
+        if self.script_name == "install.sh" and not (shutil.which("sha256sum") or shutil.which("shasum")):
+            self.skipTest("recognizing historical pairs needs sha256sum or shasum")
+        self.server.publish("testref", self.v2)
+        sources = {"checkout": self.checkout(self.v2), "download": self.lone()}
+        for version, pair in historical_pairs().items():
+            for mode, script in sources.items():
+                with self.subTest(version=version, mode=mode):
+                    dest = self.root / f"{version}-{mode}"
+                    # Original CRLF bytes and PyMOL's LF-only editor save.
+                    newline = b"\r\n" if mode == "checkout" else b"\n"
+                    self.seed(dest, {k: v.replace(b"\n", newline) for k, v in pair.items()})
+                    self.server.requests.clear()
+                    self.install(script, self.prefix_flag, str(dest))
+                    self.assert_installed(dest, self.v2)
+                    self.assert_recorded(dest, self.v2)
+                    self.assert_no_temp_left(dest)
+                    self.assertEqual(self.server.config_requests(legacy_ref(self.script_name)), [])
+
+    def test_historical_files_must_be_an_intact_unrecorded_pair(self):
+        pairs = historical_pairs()
+        first, later = pairs["v0.1.0"], pairs["v0.1.1"]
+        self.server.publish(legacy_ref(self.script_name), pairs["41785ca"])
+        self.server.publish("testref", self.v2)
+        cases = {
+            "mixed": {".pymolrc": later[".pymolrc"], ".pymolrc.py": first[".pymolrc.py"]},
+            "edited": {**later, ".pymolrc.py": later[".pymolrc.py"] + b"# local\n"},
+            "embedded-cr": {**first, ".pymolrc.py": first[".pymolrc.py"].replace(b"import json", b"import\r json")},
+            "mixed-lines": {**first, ".pymolrc": first[".pymolrc"].replace(b"\n", b"\r\n", 1)},
+            "missing": {".pymolrc": first[".pymolrc"]},
+            "recorded": first,
+            "one-record": first,
+        }
+        for case, pair in cases.items():
+            with self.subTest(case=case):
+                dest = self.root / case
+                self.seed(dest, pair)
+                if case == "recorded":
+                    self.write_record(dest, self.v1)
+                if case == "one-record":
+                    self.write_record(dest, {".pymolrc.py": first[".pymolrc.py"]})
+                before, records = self.tree(dest), self.tree(self.state_root)
+                self.stopped(self.lone(), self.prefix_flag, str(dest))
+                self.assertEqual(self.tree(dest), before)
+                self.assertEqual(self.tree(self.state_root), records)
+
+    def test_historical_pair_with_a_symlink_requires_review(self):
+        pair = historical_pairs()["v0.1.1"]
+        target = self.root / "original"
+        target.write_bytes(pair[".pymolrc"])
+        self.seed(self.prefix, {".pymolrc.py": pair[".pymolrc.py"]})
+        self.symlink(target, self.prefix / ".pymolrc")
+        before = self.tree(self.prefix)
+        self.stopped(self.checkout(self.v2), self.prefix_flag, str(self.prefix))
+        self.assertEqual(self.tree(self.prefix), before)
+        self.assertEqual(target.read_bytes(), pair[".pymolrc"])
+        self.assertFalse(self.state_root.exists())
 
     def test_unrecorded_legacy_version_is_updated(self):
         legacy = configs("legacy")
@@ -298,6 +393,69 @@ class LocalEditContract(InstallerBase):
         self.assert_recorded(self.prefix, self.v2)
         backups = self.backups(self.prefix)
         self.assertEqual([p.read_bytes() for p in backups], [self.edited])
+
+    def check_failed_downloads(self, command, destination):
+        # Exercise the complete shell command. The installer alone cannot
+        # catch a pipeline or cleanup step that hides a previous failure.
+        script = f"/base/main/{self.script_name}"
+
+        # PowerShell itself writes caches under HOME.
+        def startup_files():
+            return {p.name: p.read_bytes() for p in destination.glob(".pymolrc*")}
+
+        before = startup_files()
+        for failure in ("installer 404", "empty installer", "second config 404"):
+            with self.subTest(failure=failure):
+                self.server.files.clear()
+                if failure == "empty installer":
+                    self.server.files[script] = b""
+                elif failure == "second config 404":
+                    self.server.publish_script("main", self.script_name)
+                    self.server.publish("testref", {".pymolrc": self.v2[".pymolrc"]})
+                result = self.run_hint(command)
+                self.assertNotEqual(result.returncode, 0, self.describe(result))
+                self.assertEqual(startup_files(), before)
+                self.assert_no_temp_left()
+                self.assertEqual(list(self.tmpdir.glob("*.ps1")), [])
+
+    def test_readme_download_command_reports_failure_and_installs(self):
+        if self.script_name == "install.ps1" and self.exe != PWSH:
+            self.skipTest("The README command uses PowerShell 7")
+        if self.script_name == "install.sh" and not shutil.which("curl"):
+            self.skipTest("The README command uses curl")
+        readme = (REPO / "README.md").read_text(encoding="ascii")
+        base = "https://raw.githubusercontent.com/FridrichMethod/PyMOLScripts"
+        blocks = re.findall(r"```(?:sh|powershell)\n(.*?)\n```", readme, re.DOTALL)
+        example = next(block for block in blocks if f"{base}/main/{self.script_name}" in block)
+        command = example.replace(base, self.server.base_url)
+        self.check_failed_downloads(command, self.home)
+        self.server.publish("testref", self.v2)
+        result = self.run_hint(command)
+        self.assertEqual(result.returncode, 0, self.describe(result))
+        self.assert_installed(self.home, self.v2)
+        self.assert_recorded(self.home, self.v2)
+        (self.home / ".pymolrc").write_bytes(self.edited)
+        result = self.run_hint(command)
+        self.assertNotEqual(result.returncode, 0, self.describe(result))
+        self.assertEqual((self.home / ".pymolrc").read_bytes(), self.edited)
+
+    def test_printed_override_reports_download_failures_and_preserves_edit(self):
+        self.install_v1_then_publish_v2()
+        (self.prefix / ".pymolrc").write_bytes(self.edited)
+        result = self.stopped(self.lone(), self.prefix_flag, str(self.prefix))
+        self.check_failed_downloads(self.override_line(result), self.prefix)
+        self.assert_recorded(self.prefix, self.v1)
+
+    def test_printed_override_keeps_default_ref_in_a_different_shell(self):
+        self.install_v1_then_publish_v2()
+        (self.prefix / ".pymolrc").write_bytes(self.edited)
+        self.server.publish("main", self.v2)
+        env = self.env.copy()
+        env.pop("PYMOLSCRIPTS_REF")
+        result = self.stopped(self.lone(), self.prefix_flag, str(self.prefix), env=env)
+        self.run_override(self.override_line(result))
+        self.assert_installed(self.prefix, self.v2)
+        self.assertEqual([p.read_bytes() for p in self.backups(self.prefix)], [self.edited])
 
     def test_override_command_runs_the_current_installer_for_an_old_ref(self):
         # An installer from before this one takes no --force (and before
@@ -442,19 +600,9 @@ class ShLocalEditTests(ShRunner, LocalEditContract, unittest.TestCase):
         b"done\n"
     )
 
-    def run_override(self, line):
-        if shutil.which("curl", path=self.env.get("PATH")) is None:
-            self.skipTest("curl not found")
-        self.publish_installers()
-        result = subprocess.run(
-            ["/bin/sh", "-c", line], env=self.override_env(), stdin=subprocess.DEVNULL,
-            capture_output=True, timeout=180,
-        )
-        self.assertEqual(result.returncode, 0, self.describe(result))
-
-    def run_hint(self, line):
+    def run_hint(self, line, env=None):
         return subprocess.run(
-            ["/bin/sh", "-c", line], env=self.env, stdin=subprocess.DEVNULL,
+            ["/bin/sh", "-c", line], check=False, env=env or self.env, stdin=subprocess.DEVNULL,
             capture_output=True, timeout=180,
         )
 
@@ -479,6 +627,19 @@ class ShLocalEditTests(ShRunner, LocalEditContract, unittest.TestCase):
             )
             script.chmod(0o755)
         return f"{bindir}{os.pathsep}{self.env['PATH']}"
+
+    def test_partial_record_read_stops_before_updating_either_file(self):
+        self.install_v1_then_publish_v2()
+        partial = 'if [ "$last" = "$BAD_RECORD" ]; then echo " 70 72"; exit 1; fi'
+        env = dict(
+            self.env,
+            PATH=self.wrapped_path(partial, "od"),
+            BAD_RECORD=str(self.record_path(self.prefix, ".pymolrc.py")),
+        )
+        result = self.run_installer(self.lone(), "--prefix", str(self.prefix), env=env)
+        self.assertEqual(result.returncode, 1, self.describe(result))
+        self.assert_installed(self.prefix, self.v1)
+        self.assert_recorded(self.prefix, self.v1)
 
     def force_while_a_link_is_planted(self, victim):
         """Run --force while another user who can write to DIR (--prefix in a
@@ -593,7 +754,7 @@ class ShLocalEditTests(ShRunner, LocalEditContract, unittest.TestCase):
         def run_pwsh():
             return subprocess.run(
                 pwsh.command(script, ["-Prefix", str(self.prefix)]),
-                env=self.env, stdin=subprocess.DEVNULL, capture_output=True, timeout=180,
+                check=False, env=self.env, stdin=subprocess.DEVNULL, capture_output=True, timeout=180,
             )
 
         result = run_pwsh()
@@ -613,19 +774,10 @@ class PowerShellLocalEditContract(PowerShellRunner, LocalEditContract):
         b"}\n"
     )
 
-    def run_override(self, line):
-        self.publish_installers()
-        result = subprocess.run(
-            [self.exe, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", line],
-            env=self.override_env(), stdin=subprocess.DEVNULL, capture_output=True, timeout=180,
-        )
-        self.assertEqual(result.returncode, 0, self.describe(result))
-        return result
-
-    def run_hint(self, line):
+    def run_hint(self, line, env=None):
         return subprocess.run(
             [self.exe, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", line],
-            env=self.env, stdin=subprocess.DEVNULL, capture_output=True, timeout=180,
+            check=False, env=env or self.env, stdin=subprocess.DEVNULL, capture_output=True, timeout=180,
         )
 
     def run_probe(self, code, *args):
@@ -635,7 +787,7 @@ class PowerShellLocalEditContract(PowerShellRunner, LocalEditContract):
         result = subprocess.run(
             [self.exe, "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
              "-File", str(probe), *map(str, args)],
-            env=self.env, stdin=subprocess.DEVNULL, capture_output=True, timeout=180,
+            check=False, env=self.env, stdin=subprocess.DEVNULL, capture_output=True, timeout=180,
         )
         self.assertEqual(result.returncode, 0, self.describe(result))
         return result.stdout.decode().strip()
@@ -685,8 +837,8 @@ class PowerShellLocalEditContract(PowerShellRunner, LocalEditContract):
         self.server.publish("testref", self.v2)
         (prefix / ".pymolrc").write_bytes(self.edited)
         line = self.override_line(self.stopped(self.lone(), self.prefix_flag, str(prefix)))
-        # Two $env: assignments, $f = ..., Invoke-WebRequest, the installer, Remove-Item.
-        self.assertEqual(self.parse(line)[:2], (0, 6), line)
+        # The download and cleanup must stay inside one script block.
+        self.assertEqual(self.parse(line)[:2], (0, 1), line)
         run = self.run_override(line)
         self.assertNotIn("INJECTED", (run.stdout + run.stderr).decode().split(), "ran the injected command")
         self.assert_installed(prefix, self.v2)

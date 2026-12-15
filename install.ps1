@@ -22,17 +22,15 @@
 # on Windows (LOCALAPPDATA, else the Local AppData known folder) and, like
 # install.sh, at ${XDG_STATE_HOME:-$HOME/.local/state}/pymolscripts/installed<DIR>/<name>
 # elsewhere, in a directory created private. Before writing anything it
-# classifies both files, comparing with CR bytes ignored because PyMOL's
+# classifies both files, treating CRLF and LF as equal because PyMOL's
 # File > Edit pymolrc saves these CRLF files with LF on Linux and macOS:
 #   - absent, or a dangling symlink: installed;
 #   - byte-identical to the new upstream: left alone, and only recorded;
-#   - otherwise equal to the new upstream, to the record or, with no record
-#     when downloading, to the configs at $LegacyRef: updated;
+#   - otherwise equal to the new upstream or record, part of a recognized
+#     unrecorded pair, or unrecorded and equal to the downloaded legacy
+#     config: updated;
 #   - anything else is a local edit: nothing at all is written, a message on
 #     stderr says how to keep or overwrite the edit, and the exit status is 3.
-# Files installed before records existed have none; they are recorded or
-# updated without a stop when they match the new upstream or the configs at
-# $LegacyRef, which is what the installer always wrote before.
 # -Force overwrites local edits after copying each edited regular file to
 # DIR\<name>.local-yyyyMMddHHmmss (plus -N when taken), a name PyMOL never
 # runs; an edited symlink is replaced and its target left untouched.
@@ -59,9 +57,7 @@ $ProgressPreference = 'SilentlyContinue'
 $Prog = 'install.ps1'
 $Names = @('.pymolrc', '.pymolrc.py')
 $DefaultBaseUrl = 'https://raw.githubusercontent.com/FridrichMethod/PyMOLScripts'
-# The configs every install wrote before records existed. An unrecorded file
-# equal to them is updated rather than reported as a local edit. Remove after
-# 2027-04-30, by when every host has run this installer and holds a record.
+# A download also recognizes individual files from the pre-record installer.
 $LegacyRef = '41785ca151497dce4e613ef9e19f812102a7b564'
 $OnWindows = ($PSVersionTable.PSEdition -eq 'Desktop') -or
     ((Get-Variable -Name IsWindows -ValueOnly -ErrorAction Ignore) -eq $true)
@@ -79,9 +75,9 @@ function Write-Usage {
         'untouched. A copy of what was installed is kept under'
         "$StateShown. A file that differs from"
         'it and from the new upstream is a local edit: the run then writes nothing,'
-        'says how to keep or overwrite the edit, and exits 3. Files installed before'
-        'these copies existed count as unedited when they match the new or the'
-        'previous upstream. Put host-only settings in DIR\.pymolrc.local.pml, which'
+        'says how to keep or overwrite the edit, and exits 3. An unrecorded pair'
+        'from v0.1.0, v0.1.1 or the pre-record installer updates automatically.'
+        'Put host-only settings in DIR\.pymolrc.local.pml, which'
         'PyMOL runs after both files and this installer never touches.'
         ''
         'Options:'
@@ -192,20 +188,51 @@ function Test-SameBytes([byte[]]$X, [byte[]]$Y) {
     return $true
 }
 
-# The same bytes once every CR (13) is deleted from both.
+# Latin-1 maps every byte one-to-one, even in files with invalid UTF-8.
+# Replace only CRLF so an isolated CR still counts as a local edit.
+function ConvertTo-LfBytes([byte[]]$Bytes) {
+    $latin1 = [Text.Encoding]::GetEncoding(28591)
+    return ,$latin1.GetBytes($latin1.GetString($Bytes).Replace("`r`n", "`n"))
+}
+
 function Test-SameText([byte[]]$X, [byte[]]$Y) {
-    $i = 0
-    $j = 0
-    while ($true) {
-        while ($i -lt $X.Length -and $X[$i] -eq 13) { $i++ }
-        while ($j -lt $Y.Length -and $Y[$j] -eq 13) { $j++ }
-        if ($i -ge $X.Length -or $j -ge $Y.Length) {
-            return ($i -ge $X.Length) -and ($j -ge $Y.Length)
-        }
-        if ($X[$i] -ne $Y[$j]) { return $false }
-        $i++
-        $j++
+    return Test-SameBytes (ConvertTo-LfBytes $X) (ConvertTo-LfBytes $Y)
+}
+
+# Earlier releases asked users to copy both files by hand. Only recognize
+# complete, unrecorded pairs of regular files. Each pair of SHA-256 hashes
+# below covers a single file saved with LF (first) or CRLF (second).
+function Test-HistoricalPair([hashtable]$Files) {
+    foreach ($file in $Files.Values) {
+        if ($file.Link -or $null -eq $file.Found -or $null -ne $file.Recorded) { return $false }
     }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $rc = [BitConverter]::ToString($sha.ComputeHash($Files['.pymolrc'].Found)).Replace('-', '')
+        $py = [BitConverter]::ToString($sha.ComputeHash($Files['.pymolrc.py'].Found)).Replace('-', '')
+    } finally {
+        $sha.Dispose()
+    }
+    # v0.1.0
+    if ($rc -in @(
+        'eff6e151859acce817b23f32441e1dd6684f330d6c509e99434e8e07e0ffee26'
+        '68344d55530d00f0642b5cdb102a15ab9f66ebe69afaa7faf2f7a08c25dd2943'
+    )) {
+        return $py -in @(
+            'f9b4d970c58c121366dfcf6bd0fe9c4638d4a514aaf1b9a62ed2d95327d8788d'
+            '0d897158756f4bef85becf07eb595da0dc748d3f2bb223d8aeb815ef9a0dcab0'
+        )
+    }
+    # v0.1.1 and $LegacyRef share .pymolrc.py.
+    return ($rc -in @(
+        '58eaefba35b3d0bbd3c669389b87789a36019d928f06dfc5cfda37ec90b791b8'
+        '9e9660dd58ecfe67f58d43d2147ca3f49d9f4c74a07e24806c8a9bd61d13f308'
+        'fb8f611d5087acef29068b24578f49703bdfcd55f53826ea28efa8b997575b3d'
+        '1e957e1bd98859609d6ad401e49ed2fcf0357d22434da877f9e9d05bff7acfe8'
+    )) -and ($py -in @(
+        'f3e2f75c22d1b49f421cad66f0bdff65424ecb9d9b9a7400503a4479e8f509cc'
+        '3c303587a195c19ca3a91ab096e81911d383d537d4599373b00fbafb77d6a81f'
+    ))
 }
 
 # Rename $From over $To. The overwrite overload of File.Move (.NET Core 3.0+,
@@ -300,6 +327,15 @@ function Save-Download([string]$Url, [string]$Out) {
     }
 }
 
+function Test-LegacyConfig([string]$Name, [byte[]]$Found) {
+    if ($null -eq $Stage) { return $false }
+    $legacyDir = [IO.Path]::Combine($Stage, 'legacy')
+    [void][IO.Directory]::CreateDirectory($legacyDir)
+    $legacyFile = [IO.Path]::Combine($legacyDir, $Name)
+    Save-Download "$BaseUrl/$LegacyRef/configs/$Name" $legacyFile
+    return Test-SameText $Found ([IO.File]::ReadAllBytes($legacyFile))
+}
+
 # Copy the edited $Path to a free $Path.local-<time>; return that name.
 function Backup-Edit([string]$Path) {
     $base = $Path + '.local-' + (Get-Date -Format 'yyyyMMddHHmmss')
@@ -322,17 +358,19 @@ function Get-OverrideCommand {
     if ($null -eq $Stage) {
         return "$Shell -NoProfile -ExecutionPolicy Bypass -File $(ConvertTo-Quoted $PSCommandPath) -Force$prefixArg"
     }
-    $line = ''
-    foreach ($var in @('PYMOLSCRIPTS_REF', 'PYMOLSCRIPTS_BASE_URL')) {
-        $value = [Environment]::GetEnvironmentVariable($var)
-        if (-not [string]::IsNullOrEmpty($value)) {
-            $line += "`$env:$var = $(ConvertTo-Quoted $value); "
-        }
-    }
+    # Keep the shell open on failure. Restore its environment even if the
+    # download or installer fails, without swallowing the child's exit status.
     $url = ConvertTo-Quoted "$BaseUrl/main/install.ps1"
-    return $line + '$f = Join-Path ([IO.Path]::GetTempPath()) "PyMOLScripts-install-$PID.ps1"; ' +
-        "Invoke-WebRequest -UseBasicParsing -ErrorAction Stop -OutFile `$f $url; " +
-        "$Shell -NoProfile -ExecutionPolicy Bypass -File `$f -Force$prefixArg; Remove-Item `$f"
+    return '& { $ErrorActionPreference = ''Stop''; ' +
+        '$f = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName() + ''.ps1''); ' +
+        '$r = $env:PYMOLSCRIPTS_REF; $u = $env:PYMOLSCRIPTS_BASE_URL; ' +
+        '[IO.File]::Open($f, ''CreateNew'').Dispose(); try { ' +
+        "`$env:PYMOLSCRIPTS_REF = $(ConvertTo-Quoted $Ref); `$env:PYMOLSCRIPTS_BASE_URL = $(ConvertTo-Quoted $BaseUrl); " +
+        "Invoke-WebRequest -UseBasicParsing -OutFile `$f $url; " +
+        'if (!(Get-Item -LiteralPath $f).Length) { throw ''Empty installer'' }; ' +
+        "$Shell -NoProfile -ExecutionPolicy Bypass -File `$f -Force$prefixArg; " +
+        'if ($LASTEXITCODE -ne 0) { throw "Installer exited with code $LASTEXITCODE" } ' +
+        '} finally { $env:PYMOLSCRIPTS_REF = $r; $env:PYMOLSCRIPTS_BASE_URL = $u; [IO.File]::Delete($f) } }'
 }
 
 # At most 10 lines, so that a caller keeping the last 20 lines keeps it all.
@@ -481,7 +519,6 @@ try {
         # it writes its record, so a concurrent run can never pair an old file
         # with a newer record and make it look edited.
         $State = @{}
-        $edited = $false
         $writes = $false # files to write
         $needed = $false # files or records to write
         foreach ($name in $Names) {
@@ -501,27 +538,29 @@ try {
                 $action = 'update'
             } elseif ($null -ne $recorded) {
                 $action = if (Test-SameText $found $recorded) { 'update' } else { 'edited' }
-            } elseif ($null -ne $Stage) {
-                $legacyDir = [IO.Path]::Combine($Stage, 'legacy')
-                [void][IO.Directory]::CreateDirectory($legacyDir)
-                $legacyFile = [IO.Path]::Combine($legacyDir, $name)
-                Save-Download "$BaseUrl/$LegacyRef/configs/$name" $legacyFile
-                $legacy = [IO.File]::ReadAllBytes($legacyFile)
-                $action = if (Test-SameText $found $legacy) { 'update' } else { 'edited' }
             } else {
-                $action = 'edited'
+                $action = 'unrecorded'
             }
             $State[$name] = @{
                 Action = $action; Found = $found; Link = $isLink; Stale = $stale
                 Upstream = $upstream; Recorded = $recorded
             }
-            if ($action -eq 'edited') { $edited = $true }
             if ($action -ne 'current') { $writes = $true; $needed = $true }
             if ($stale) { $needed = $true }
         }
 
+        # Resolve unrecorded differences only after both files have been read.
+        if ($State.Values.Action -contains 'unrecorded') {
+            $knownPair = Test-HistoricalPair $State
+            foreach ($name in $Names) {
+                $s = $State[$name]
+                if ($s.Action -ne 'unrecorded') { continue }
+                $s.Action = if ($knownPair -or (Test-LegacyConfig $name $s.Found)) { 'update' } else { 'edited' }
+            }
+        }
+
         # --- stop for a local edit ---------------------------------------------
-        if ($edited -and -not $Force) {
+        if (($State.Values.Action -contains 'edited') -and -not $Force) {
             Write-Edits
             exit 3
         }

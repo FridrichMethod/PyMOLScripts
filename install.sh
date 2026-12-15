@@ -2,7 +2,8 @@
 # Install the PyMOL startup files configs/.pymolrc and configs/.pymolrc.py as
 # DIR/.pymolrc and DIR/.pymolrc.py, where DIR is --prefix or $HOME.
 #
-#   curl -fsSL https://raw.githubusercontent.com/FridrichMethod/PyMOLScripts/main/install.sh | sh
+#   (installer=$(curl -fsSL https://raw.githubusercontent.com/FridrichMethod/PyMOLScripts/main/install.sh) &&
+#     [ -n "$installer" ] && printf '%s\n' "$installer" | sh -s)
 #   ./install.sh [--prefix DIR] [--force]   # from a clone: install the clone's copies
 #
 # Source: the configs/ directory next to this script when the script is named
@@ -18,17 +19,14 @@
 # of the bytes it wrote, the record, at
 #   ${XDG_STATE_HOME:-$HOME/.local/state}/pymolscripts/installed<DIR>/<name>
 # (XDG_STATE_HOME only when it is absolute), in a directory created private.
-# Before writing anything it classifies both files, comparing with CR bytes
-# ignored because PyMOL's File > Edit pymolrc saves these CRLF files with LF:
+# Before writing anything it classifies both files, treating CRLF as LF
+# because PyMOL's File > Edit pymolrc saves these CRLF files with LF:
 #   - absent, or a dangling symlink: installed;
 #   - byte-identical to the new upstream: left alone, and only recorded;
-#   - otherwise equal to the new upstream, to the record or, with no record
-#     when downloading, to the configs at $legacy_ref: updated;
+#   - otherwise equal to the new upstream, to the record or, with no record,
+#     to a known release pair or the legacy download: updated;
 #   - anything else is a local edit: nothing at all is written, a message on
 #     stderr says how to keep or overwrite the edit, and the exit status is 3.
-# Files installed before records existed have none; they are recorded or
-# updated without a stop when they match the new upstream or the configs at
-# $legacy_ref, which is what the installer always wrote before.
 # --force overwrites local edits after copying each edited regular file to
 # DIR/<name>.local-YYYYmmddHHMMSS (plus -N when taken), a name PyMOL never
 # runs, as a hard link to a private copy, which never writes through a link
@@ -49,9 +47,7 @@ set -u
 
 prog=install.sh
 default_base_url=https://raw.githubusercontent.com/FridrichMethod/PyMOLScripts
-# The configs every install wrote before records existed. An unrecorded file
-# equal to them is updated rather than reported as a local edit. Remove after
-# 2027-04-30, by when every host has run this installer and holds a record.
+# Download fallback for individual files written before records existed.
 legacy_ref=41785ca151497dce4e613ef9e19f812102a7b564
 
 usage() {
@@ -63,10 +59,11 @@ Rerun the same command to update; files that are already current are left
 untouched. A copy of what was installed is kept under
 ${XDG_STATE_HOME:-$HOME/.local/state}/pymolscripts. A file that differs from
 it and from the new upstream is a local edit: the run then writes nothing,
-says how to keep or overwrite the edit, and exits 3. Files installed before
-these copies existed count as unedited when they match the new or the
-previous upstream. Put host-only settings in DIR/.pymolrc.local.pml, which
-PyMOL runs after both files and this installer never touches.
+says how to keep or overwrite the edit, and exits 3. With sha256sum or
+shasum the installer can recognize unrecorded pairs copied from v0.1.0,
+v0.1.1 or the last installer without records. Put host-only settings in
+DIR/.pymolrc.local.pml. PyMOL runs it after both files and this installer
+never touches it.
 
 Options:
   --prefix DIR  absolute directory to install into (default: $HOME)
@@ -202,18 +199,32 @@ for name in .pymolrc .pymolrc.py; do
     fi
 done
 
-for tool in mktemp od tr; do
+for tool in mktemp od; do
     command -v "$tool" >/dev/null 2>&1 || die "$tool not found; it is needed to install"
 done
 
-# dump FILE: the bytes of FILE as text, so that the shell can compare them.
-# od is POSIX and comes with every coreutils; cmp does not (minimal images
-# ship no diffutils). text FILE: the same with every CR byte deleted.
-dump() {
-    od -An -v -tx1 "$1"
+# read_bytes FILE: keep the checked hex dump in bytes. od is POSIX and
+# available on minimal images that lack cmp. Never compare a partial read.
+read_bytes() {
+    bytes=$(od -An -v -tx1 "$1") || die "cannot read $1"
 }
-text() {
-    tr -d '\015' <"$1" | od -An -v -tx1
+
+# Delay one byte so only a CR immediately before LF is dropped, even at
+# a row boundary in od's output. A bare CR or NUL is part of the edit.
+normalized() {
+    previous=
+    # Split od's hex output into words even in zsh, which does not split $1.
+    for byte in $(printf '%s' "$1"); do
+        if [ "$previous" != 0d ] || [ "$byte" != 0a ]; then
+            printf '%s' "$previous"
+        fi
+        previous=$byte
+    done
+    printf '%s' "$previous"
+}
+
+same_text() {
+    [ "$1" = "$2" ] || [ "$(normalized "$1")" = "$(normalized "$2")" ]
 }
 
 # mine PATH: PATH is no symlink and belongs to the user running this script.
@@ -259,7 +270,7 @@ fetch() {
 }
 
 # Run from a file named install.sh in a git checkout: install its configs.
-# Piped (curl | sh) or run via `sh -s`, $0 names the shell, not this file.
+# When piped to `sh -s`, $0 names the shell.
 src=
 case $0 in
     install.sh) script_dir=. ;;
@@ -301,6 +312,45 @@ fi
 
 # --- classify --------------------------------------------------------------
 
+# Hash the original bytes directly. Accept both the CRLF and LF digest of
+# each file so a failed conversion cannot hide an edit in a partial read.
+config_hash() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        digest=$(sha256sum <"$1") || return 1
+    elif command -v shasum >/dev/null 2>&1; then
+        digest=$(shasum -a 256 <"$1") || return 1
+    else
+        return 1
+    fi
+    printf '%s\n' "${digest%% *}"
+}
+
+# Recognize a complete, unrecorded pair only. Check after capturing found
+# for each file, so an edit during hashing is caught by unchanged().
+known_pair() {
+    for p_name in .pymolrc .pymolrc.py; do
+        [ ! -e "$record_dir/$p_name" ] && [ ! -L "$record_dir/$p_name" ] || return 1
+        [ -f "$dir/$p_name" ] && [ ! -L "$dir/$p_name" ] || return 1
+    done
+    p_rc=$(config_hash "$dir/.pymolrc") || return 1
+    p_py=$(config_hash "$dir/.pymolrc.py") || return 1
+    case $p_rc in
+        # v0.1.0
+        68344d55530d00f0642b5cdb102a15ab9f66ebe69afaa7faf2f7a08c25dd2943 | \
+        eff6e151859acce817b23f32441e1dd6684f330d6c509e99434e8e07e0ffee26)
+            [ "$p_py" = 0d897158756f4bef85becf07eb595da0dc748d3f2bb223d8aeb815ef9a0dcab0 ] ||
+            [ "$p_py" = f9b4d970c58c121366dfcf6bd0fe9c4638d4a514aaf1b9a62ed2d95327d8788d ] ;;
+        # v0.1.1 and the last installer without records share the Python hook.
+        9e9660dd58ecfe67f58d43d2147ca3f49d9f4c74a07e24806c8a9bd61d13f308 | \
+        58eaefba35b3d0bbd3c669389b87789a36019d928f06dfc5cfda37ec90b791b8 | \
+        1e957e1bd98859609d6ad401e49ed2fcf0357d22434da877f9e9d05bff7acfe8 | \
+        fb8f611d5087acef29068b24578f49703bdfcd55f53826ea28efa8b997575b3d)
+            [ "$p_py" = 3c303587a195c19ca3a91ab096e81911d383d537d4599373b00fbafb77d6a81f ] ||
+            [ "$p_py" = f3e2f75c22d1b49f421cad66f0bdff65424ecb9d9b9a7400503a4479e8f509cc ] ;;
+        *) return 1 ;;
+    esac
+}
+
 # classify NAME: decide what to do with DIR/NAME. Sets `action` (install,
 # current, update or edited), `found` (the bytes there, as a dump), `link`
 # (1 for a symlink) and `stale` (1 when the record must be (re)written).
@@ -310,13 +360,15 @@ fi
 classify() {
     c_dest=$dir/$1
     c_record=$record_dir/$1
+    read_bytes "$src/$1"
+    c_upstream=$bytes
     c_has_record=0
     stale=1
     if [ -f "$c_record" ]; then
-        [ -r "$c_record" ] || die "cannot read $c_record"
+        read_bytes "$c_record"
         c_has_record=1
-        c_recorded=$(text "$c_record")
-        [ "$(dump "$c_record")" != "$(dump "$src/$1")" ] || stale=0
+        c_recorded=$bytes
+        [ "$c_recorded" != "$c_upstream" ] || stale=0
     fi
     found=
     link=0
@@ -325,18 +377,21 @@ classify() {
         action=install
         return 0
     fi
-    found=$(dump "$c_dest") || die "cannot read $c_dest"
+    read_bytes "$c_dest"
+    found=$bytes
     action=current
-    [ "$found" != "$(dump "$src/$1")" ] || return 0
+    [ "$found" != "$c_upstream" ] || return 0
     action=update
-    c_text=$(text "$c_dest")
-    [ "$c_text" != "$(text "$src/$1")" ] || return 0
+    same_text "$found" "$c_upstream" && return 0
     if [ "$c_has_record" = 1 ]; then
-        [ "$c_text" != "$c_recorded" ] || return 0
+        same_text "$found" "$c_recorded" && return 0
+    elif known_pair; then
+        return 0
     elif [ -n "$stage" ]; then
         [ -d "$stage/legacy" ] || mkdir "$stage/legacy" || die "cannot write to $stage"
         fetch "$base_url/$legacy_ref/configs/$1" "$stage/legacy/$1"
-        [ "$c_text" != "$(text "$stage/legacy/$1")" ] || return 0
+        read_bytes "$stage/legacy/$1"
+        same_text "$found" "$bytes" && return 0
     fi
     action=edited
 }
@@ -382,20 +437,20 @@ override_command() {
             *) o_cmd="sh $(quote "./$0") --force" ;;
         esac
     else
-        if [ "$fetcher" = curl ]; then
-            o_cmd="curl -fsSL $(quote "$base_url/main/install.sh") |"
-        else
-            o_cmd="wget -qO- $(quote "$base_url/main/install.sh") |"
-        fi
-        if [ -n "${PYMOLSCRIPTS_REF:-}" ]; then
-            o_cmd="$o_cmd PYMOLSCRIPTS_REF=$(quote "$PYMOLSCRIPTS_REF")"
-        fi
-        if [ -n "${PYMOLSCRIPTS_BASE_URL:-}" ]; then
-            o_cmd="$o_cmd PYMOLSCRIPTS_BASE_URL=$(quote "$PYMOLSCRIPTS_BASE_URL")"
-        fi
+        # Buffer the whole script before starting sh. A direct pipeline
+        # would run partial downloads and hide the downloader's exit code.
+        case $fetcher in
+            curl) o_fetch='curl -fsSL' ;;
+            wget) o_fetch='wget -qO-' ;;
+        esac
+        o_cmd="(installer=\$($o_fetch $(quote "$base_url/main/install.sh"))"
+        o_cmd="$o_cmd && [ -n \"\$installer\" ] && printf '%s\\n' \"\$installer\" |"
+        o_cmd="$o_cmd PYMOLSCRIPTS_REF=$(quote "$ref")"
+        o_cmd="$o_cmd PYMOLSCRIPTS_BASE_URL=$(quote "$base_url")"
         o_cmd="$o_cmd sh -s -- --force"
     fi
     [ "$prefix_set" = 0 ] || o_cmd="$o_cmd --prefix $(quote "$dir_shown")"
+    [ -z "$stage" ] || o_cmd="$o_cmd)"
     printf '%s\n' "$o_cmd"
 }
 
@@ -476,7 +531,9 @@ unchanged() {
     if [ "$action" = install ]; then
         [ ! -e "$dir/$1" ]
     else
-        [ -e "$dir/$1" ] && [ "$(dump "$dir/$1" 2>/dev/null)" = "$found" ]
+        [ -e "$dir/$1" ] || return 1
+        read_bytes "$dir/$1"
+        [ "$bytes" = "$found" ]
     fi
 }
 
@@ -518,8 +575,11 @@ if [ "$writes" = 1 ]; then
         fi
         # Narrow the window for an edit made since classify read the file.
         if ! unchanged "$name"; then
-            if [ -e "$dest" ] && [ "$(dump "$dest" 2>/dev/null)" = "$(dump "$src/$name")" ]; then
-                continue # another run installed it meanwhile
+            if [ -e "$dest" ]; then
+                read_bytes "$dest"
+                current=$bytes
+                read_bytes "$work/$name"
+                [ "$current" != "$bytes" ] || continue # another run installed it meanwhile
             fi
             die "$dest changed while installing; nothing more was changed, rerun to check it again"
         fi

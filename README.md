@@ -2,7 +2,7 @@
 
 Recreate pastel molecular figures in PyMOL. Each script saves transparent 600 dpi PNGs and an interactive session.
 
-[Install](#usage) &middot; [Try a figure](#try-a-figure) &middot; [Render all](#render-the-gallery) &middot; [Codex skill](#pymol-figure-skill)
+[Install](#usage) &middot; [Try a figure](#try-a-figure) &middot; [Download sessions](https://github.com/FridrichMethod/PyMOLScripts/releases) &middot; [Render all](#render-the-gallery) &middot; [Codex skill](#pymol-figure-skill)
 
 ## Gallery
 
@@ -47,6 +47,10 @@ Recreate pastel molecular figures in PyMOL. Each script saves transparent 600 dp
 ## Try a figure
 
 Select any image for the full-size figures, script and a suggested edit.
+To explore the scenes without rendering, download the gallery ZIP from
+[Releases](https://github.com/FridrichMethod/PyMOLScripts/releases),
+extract it and open `kras-raf/view.pse` in PyMOL.
+
 To recreate the featured complex, run this command from the repository root
 with PyMOL on your path. It leaves your startup files untouched.
 
@@ -60,40 +64,120 @@ Open `build/gallery/kras-raf/view.pse` in PyMOL. Switch from `interface` to
 
 ## Usage
 
-Install `configs/.pymolrc` and `configs/.pymolrc.py` into your home directory, where PyMOL loads them automatically.
+The [gallery examples](#try-a-figure) work without installing anything in
+your home directory. To use the same style every time you start PyMOL,
+install [the settings](configs/.pymolrc) and [the Python startup hook](configs/.pymolrc.py).
+The hook also checks for [optional online extras](#startup-extras).
 
-Linux and macOS:
+### Install or update
+
+**From your own Git checkout**, run `./install.sh` on Linux or macOS, or
+`pwsh -NoProfile -File .\install.ps1` on Windows. To pin the installer
+and configs to the same release, clone its tag first. Replace `TAG` with
+a release tag that includes the installers (v0.2.0 or later).
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/FridrichMethod/PyMOLScripts/main/install.sh | sh
+gh repo clone FridrichMethod/PyMOLScripts -- --branch TAG --depth 1
+cd PyMOLScripts
 ```
 
-Windows (PowerShell 7):
+**Without a checkout**, these commands download the installer and settings
+from `main`. Rerun the same command to update.
+
+**Linux and macOS**
+
+```sh
+(
+  installer=$(curl -fsSL https://raw.githubusercontent.com/FridrichMethod/PyMOLScripts/main/install.sh) &&
+  [ -n "$installer" ] &&
+  printf '%s\n' "$installer" | sh -s
+)
+```
+
+**Windows with PowerShell 7**
 
 ```powershell
-$f = Join-Path ([IO.Path]::GetTempPath()) "PyMOLScripts-install-$PID.ps1"; Invoke-WebRequest -UseBasicParsing -ErrorAction Stop -OutFile $f https://raw.githubusercontent.com/FridrichMethod/PyMOLScripts/main/install.ps1; pwsh -NoProfile -ExecutionPolicy Bypass -File $f; Remove-Item $f
+& {
+    $ErrorActionPreference = 'Stop'
+    $f = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName() + '.ps1')
+    [IO.File]::Open($f, 'CreateNew').Dispose()
+    try {
+        Invoke-WebRequest -UseBasicParsing -OutFile $f 'https://raw.githubusercontent.com/FridrichMethod/PyMOLScripts/main/install.ps1'
+        if ((Get-Item -LiteralPath $f).Length -eq 0) { throw 'Empty installer' }
+        pwsh -NoProfile -ExecutionPolicy Bypass -File $f
+        if ($LASTEXITCODE -ne 0) { throw "Installer exited with code $LASTEXITCODE" }
+    } finally {
+        [IO.File]::Delete($f)
+    }
+}
 ```
 
-The installer writes two files, `~/.pymolrc` and `~/.pymolrc.py` (`%USERPROFILE%\.pymolrc` and `%USERPROFILE%\.pymolrc.py` on Windows), and keeps a copy of what it wrote, the record, under `${XDG_STATE_HOME:-~/.local/state}/pymolscripts/` (`%LOCALAPPDATA%\pymolscripts\` on Windows). Rerun the same command to update: files that are already current are left untouched, changed files are replaced atomically, and a symlink whose content changes is replaced by a regular file instead of being written through. Nothing is changed unless both files were fetched, and a deleted file is simply installed again.
+**Source ZIP users** should set `PYMOLSCRIPTS_REF` to the archive's tag
+before running the bundled installer. An archive has no `.git`, so the
+installer downloads the configs and defaults to `main`. In download mode
+`PYMOLSCRIPTS_REF` selects the configs only. The commands above fetch the
+installer itself from `main`. You can also use these commands with
+`PYMOLSCRIPTS_REF` set to `v0.1.0` or `v0.1.1` to retrieve the original
+configs from those tags, which predate the installers.
 
-From a clone (a git checkout of your own), `./install.sh` (or `pwsh -File install.ps1`) installs the clone's own copies instead of downloading them. A copy of the installer under another name, or next to a `.git` and `configs/` that are not yours (owned by another user, or symlinks), always downloads, so files someone else placed next to it in a shared directory such as `/tmp` are never installed. Options: `--prefix DIR` (`-Prefix DIR`) installs into another absolute directory, `--force` (`-Force`) overwrites local edits (see below), and `PYMOLSCRIPTS_REF` selects the branch, tag or commit to download (default `main`). Exit status is 0 on success, including when everything is already current, 1 on error, 2 on a usage error and 3 when a local edit stopped the run.
+The installers trust local files only when run under their original name
+next to your own `.git`, `configs/` and both config files, with no symlinks
+among them. Otherwise they download both files. Use `--prefix DIR` or
+`-Prefix DIR` to install into another absolute directory.
+
+### Startup extras
+
+PyMOL loads `~/.pymolrc.py` and `~/.pymolrc` on startup. On Windows, the
+home directory is `%USERPROFILE%`. By default, the Python hook uses Git to
+clone [Pymol-script-repo](https://github.com/Pymol-Scripts/Pymol-script-repo)
+into `~/Pymol-script-repo` and downloads [ColorBrewer palettes](https://gist.github.com/frankrowe/9007567).
+It checks for updates weekly. Only a verified checkout on the default
+`master` branch with no local changes can fast-forward automatically.
+The style still loads if Git, the network or the cache is unavailable.
+
+Set `PYMOLSCRIPTS_OFFLINE=1` in the environment before launching PyMOL
+to skip both network operations. The hook can still load cached palettes
+and uses local Git to verify the script repository before adding it to
+Python's import path. Gallery scripts fetch their own inputs.
 
 ### Local edits
 
-You may view and edit these rc files in `PyMOL -> File -> Edit pymolrc`. Before writing anything, the installer compares each file with its record and with the new upstream copy, ignoring line endings (that editor saves the CRLF files with LF). A file that matches neither was edited locally: the installer then changes nothing at all, prints the file, how to see the edit and the command that overwrites it, and exits with status 3. To keep an edit, either
+The installer keeps a record of each installed file under
+`${XDG_STATE_HOME:-$HOME/.local/state}/pymolscripts/` on Linux and macOS,
+or `%LOCALAPPDATA%\pymolscripts\` on Windows. An update checks both files
+before writing, ignores CRLF versus LF for edit detection, leaves identical
+files alone and restores missing files. It replaces changed files one at a
+time by rename. Replacing a symlink leaves its target untouched.
 
-- commit it to `configs/` here; once an update carries it, the next run finds the file current, or
-- move host-only settings to `~/.pymolrc.local.pml`, which PyMOL runs after `.pymolrc.py` and `.pymolrc` and the installer never touches.
+If you copied both files from v0.1.0 or v0.1.1, rerun the current installer.
+It recognizes an intact pair of regular files without records. The shell
+installer uses `sha256sum` or `shasum` for this check. Downloads also recognize
+individual files written by the earlier installer before it kept records.
 
-To overwrite the edit instead, rerun with `--force`, for example
+If an edit would be overwritten, the installer stops before changing either
+file. Inspect the diff it suggests or open **File > Edit pymolrc** in PyMOL.
+Keep host-specific PyMOL commands in `~/.pymolrc.local.pml`, which runs
+after both files. The installer leaves it alone.
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/FridrichMethod/PyMOLScripts/main/install.sh | sh -s -- --force
-```
+To replace edits, review the printed command before running it. With
+`--force` or `-Force`, the installer backs up each edited regular file as
+`<name>.local-YYYYmmddHHMMSS` with a numeric suffix if needed. An edited
+symlink is replaced without a backup. The printed download command uses
+the installer from `main` and preserves the config ref, base URL and prefix.
 
-or, on Windows, the PowerShell line above with `-File $f -Force`. The command the stopped run prints is this one with its `--prefix`, `PYMOLSCRIPTS_REF` and `PYMOLSCRIPTS_BASE_URL` added; it always runs the installer from `main`, since older ones have no `--force`, and downloads only the configs from `PYMOLSCRIPTS_REF`. Each edited file is first copied to `~/.pymolrc.local-YYYYmmddHHMMSS` (or `~/.pymolrc.py.local-...`, with `-N` added when the name is taken), a name PyMOL never runs. An edited symlink is replaced without a copy, and its target is left untouched.
+The installer scripts return `0` on success, `1` on error, `2` for invalid
+arguments and `3` for a local edit. The PowerShell download example throws
+on failure and includes the installer's exit code in the error.
 
-Files installed before the record existed have none. The first run records them without stopping when they match the new upstream copy, or update them when they match the configs at commit `41785ca`, which is all that earlier installs wrote; any other unrecorded file counts as a local edit.
+### Restore or uninstall
+
+Close PyMOL. Save any local edits, then move the two installed files out
+of the startup directory. To restore a backup, copy the desired
+`<name>.local-...` file back to its original name. Remove only the matching
+pair of record files under `pymolscripts/installed/` if you want to
+forget that installation. Keep any personal files in `~/Pymol-script-repo`.
+The hook's disposable cache files are `pymolscripts/colorbrewer.json` and
+`.pymol_script_repo_last_update` under `$XDG_CACHE_HOME` or `~/.cache`.
 
 ## PyMOL figure skill
 
@@ -129,7 +213,8 @@ python scripts/gallery/render.py
 
 The [renderer](scripts/gallery/render.py) follows the [gallery index](scripts/gallery/index.json).
 It checks fresh exports, [reopens the sessions](tests/check_gallery.py),
-compares matched cameras and creates small covers from the large images.
+compares matched cameras, checks the visible contacts against the atom pairs
+and distances in the guides, and creates small covers from the large images.
 The [render workflow](.github/workflows/render-gallery.yml) makes the
 images and sessions available as a downloadable artifact.
 
@@ -137,3 +222,17 @@ Review each PNG at full resolution and each cover on light and dark
 backgrounds. Check for clipping, unexpected shading, occlusion and hidden
 contact endpoints. After review, copy only the approved PNGs, including
 `cover.png`, to the matching directory in [assets/gallery](assets/gallery/).
+
+## Releases
+
+The [release workflow](.github/workflows/release.yml) runs when a new
+stable tag such as `v1.2.3` is pushed. It runs the three-platform tests,
+ShellCheck and a fresh gallery render at the tagged commit. After these
+checks pass, it verifies the archive contents and SHA-256, checks the tag
+again and publishes the gallery ZIP and its checksum on GitHub Releases.
+Branch pushes and prerelease tags do not publish releases.
+
+Maintainers can add notes in `.github/releases/<tag>.md` before tagging.
+The workflow prepends them to GitHub's generated notes. A retry leaves
+an existing release untouched and stops for review if it finds a draft
+or missing assets.
