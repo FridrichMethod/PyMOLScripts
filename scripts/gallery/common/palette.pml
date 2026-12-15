@@ -1,0 +1,23 @@
+# Pastel components. Preserve the element colors of heteroatoms in sticks.
+set_color pearl,       [0.867, 0.897, 0.930]
+set_color dew,         [0.672, 0.871, 0.824]
+set_color bay,         [0.365, 0.737, 0.707]
+set_color periwinkle,  [0.717, 0.789, 0.938]
+set_color wisteria,    [0.711, 0.653, 0.886]
+set_color cornflower,  [0.499, 0.652, 0.850]
+set_color hyacinth,    [0.554, 0.498, 0.824]
+set_color champagne,   [0.976, 0.830, 0.669]
+set_color marmalade,   [0.979, 0.675, 0.436]
+set_color shell_rose,  [0.937, 0.598, 0.580]
+set_color zinc_gold,   [0.992, 0.773, 0.428]
+set_color graphite,    [0.422, 0.490, 0.641]
+
+# Saturated accents and the sequence gradient.
+set_color iris,        [0.55, 0.54, 0.83]
+set_color marine_blue, [0.48, 0.69, 0.89]
+set_color lagoon,      [0.27, 0.72, 0.73]
+set_color foam,        [0.56, 0.84, 0.76]
+set_color apricot,     [0.99, 0.76, 0.52]
+set_color shell,       [0.96, 0.66, 0.58]
+set_color hibiscus,    [0.91, 0.51, 0.57]
+set_color honey,       [1.00, 0.73, 0.29]

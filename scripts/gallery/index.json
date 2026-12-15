@@ -1,0 +1,30 @@
+[
+  {
+    "slug": "kras-raf", "pdb": "6XHB", "cover": "interface",
+    "scripts": {"view": ["interface", "strands", "contacts"]}
+  },
+  {
+    "slug": "zinc-fingers", "pdb": "1AAY", "cover": "complex",
+    "scripts": {"view": ["complex", "coordination"]}
+  },
+  {
+    "slug": "bira", "pdb": "2EWN", "cover": "cutaway",
+    "scripts": {"surface": ["regions", "cutaway"], "apbs": ["potential", "pocket"]}
+  },
+  {
+    "slug": "nucleosome", "pdb": "1KX5", "cover": "core",
+    "scripts": {"view": ["core", "duplex"]}
+  },
+  {
+    "slug": "nova-rna", "pdb": "1EC6", "cover": "hairpin",
+    "scripts": {"view": ["hairpin", "recognition", "pair"]}
+  },
+  {
+    "slug": "lpla", "pdb": "3A7R", "cover": "density",
+    "scripts": {"view": ["pocket", "contacts", "density"]}
+  },
+  {
+    "slug": "psph", "pdb": "6HYJ", "cover": "fold",
+    "scripts": {"view": ["fold", "sheet"]}
+  }
+]
