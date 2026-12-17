@@ -1,6 +1,6 @@
 """Tests for the local-edit guard of install.sh and install.ps1.
 
-Each installer checks both files before writing. Missing files and dangling
+Each installer checks every selected file before writing. Missing files and dangling
 links are replaced. An exact upstream match is left alone and recorded.
 Updates accept matches to the record or upstream, known unrecorded historical
 pairs and the download-mode legacy fallback, allowing LF or CRLF. Other local edits
@@ -29,12 +29,14 @@ from support import (
     PWSH,
     PYMOL_RUNS,
     REPO,
+    SKILLS,
     WINDOWS_POWERSHELL,
     InstallerBase,
     PowerShellRunner,
     ShRunner,
     configs,
     legacy_ref,
+    with_skill,
 )
 
 BACKUP = re.compile(r"^(\.pymolrc(?:\.py)?)\.local-(\d{14})(?:-\d+)?$")
@@ -439,6 +441,21 @@ class LocalEditContract(InstallerBase):
         self.assertNotEqual(result.returncode, 0, self.describe(result))
         self.assertEqual((self.home / ".pymolrc").read_bytes(), self.edited)
 
+        # The same command, changed as the README says to add the skill.
+        if self.script_name == "install.sh":
+            phrases = old, new = "sh -s", "sh -s -- --client all"
+        else:
+            old, new = "-File $f", "-File $f -Client all"
+            phrases = old, "-Client all"
+        for phrase in phrases:
+            self.assertIn(f"`{phrase}`", readme)
+        self.assertEqual(command.count(old), 1)
+        (self.home / ".pymolrc").write_bytes(self.v2[".pymolrc"])
+        self.server.publish("testref", with_skill("v2"))
+        result = self.run_hint(command.replace(old, new))
+        self.assertEqual(result.returncode, 0, self.describe(result))
+        self.assert_installed(self.home, with_skill("v2"))
+
     def test_printed_override_reports_download_failures_and_preserves_edit(self):
         self.install_v1_then_publish_v2()
         (self.prefix / ".pymolrc").write_bytes(self.edited)
@@ -553,6 +570,119 @@ class LocalEditContract(InstallerBase):
         self.assertEqual(self.backups(self.prefix), [])
         self.assertIn("target", result.stdout.decode())
 
+    # --- the agent skill ----------------------------------------------------
+
+    def client_args(self, client="all"):
+        return (self.client_flag, client, self.prefix_flag, str(self.prefix))
+
+    def install_old_skill_then_publish_new(self):
+        self.server.publish("testref", with_skill("v1"))
+        self.install(self.lone(), *self.client_args())
+        self.server.publish("testref", with_skill("v2"))
+        self.server.requests.clear()
+
+    def test_edit_of_any_selected_file_stops_everything(self):
+        self.install_old_skill_then_publish_new()
+        for name, body in with_skill("v1").items():
+            with self.subTest(name=name):
+                path = self.prefix / name
+                path.write_bytes(body + b"mine\n")
+                before = self.tree(self.prefix), self.tree(self.state_root)
+                result = self.stopped(self.lone(), *self.client_args())
+                self.assertEqual((self.tree(self.prefix), self.tree(self.state_root)), before)
+                err = result.stderr.decode()
+                edited = [line for line in err.splitlines() if line.startswith("  edited: ")]
+                self.assertEqual(edited, [f"  edited: {path}"])
+                hint = self.edit_hint(result)
+                if hint is not None:
+                    self.assertIn(str(self.record_path(self.prefix, name)), hint)
+                # Each kind of file gets only the advice that works for it.
+                self.assertEqual(".pymolrc.local.pml" in err, name in NAMES, err)
+                self.assertEqual("configs/" in err, name in NAMES, err)
+                self.assertEqual("skills/pymol-figures/ in" in err, name not in NAMES, err)
+                self.assertIn(f"{self.client_flag} all", self.override_line(result))
+                path.write_bytes(body)
+
+    def test_message_for_every_file_edited_stays_short(self):
+        self.install_old_skill_then_publish_new()
+        for name in with_skill("v1"):
+            (self.prefix / name).write_bytes(b"mine\n")
+        err = self.stopped(self.lone(), *self.client_args()).stderr.decode("ascii")
+        self.assertLessEqual(len(err.splitlines()), 20, err)
+        for word in (*(str(self.prefix / name) for name in with_skill("v1")),
+                     ".pymolrc.local.pml", "skills/pymol-figures/ in"):
+            self.assertIn(word, err)
+
+    def test_unrecorded_skill_that_differs_stops_without_a_legacy_download(self):
+        # The rc files are a known pair; that says nothing about the skill.
+        self.server.publish("testref", with_skill("v2"))
+        self.seed(self.prefix, historical_pairs()["v0.1.1"])
+        self.seed(self.prefix, {SKILLS["claude"][0]: b"my own skill\n"})
+        before = self.tree(self.prefix)
+        result = self.stopped(self.lone(), *self.client_args())
+        self.assertIn(f"edited: {self.prefix / SKILLS['claude'][0]}", result.stderr.decode())
+        self.assertIn(
+            f"{self.server.base_url}/testref/skills/pymol-figures/SKILL.md", result.stderr.decode()
+        )
+        self.assertEqual(self.tree(self.prefix), before)
+        self.assertFalse(self.state_root.exists(), "wrote a record")
+        self.assertEqual(
+            [p for p in self.server.requests if legacy_ref(self.script_name) in p and "skills" in p], []
+        )
+
+    def test_historical_pair_upgrades_together_with_the_skill(self):
+        self.seed(self.prefix, historical_pairs()["v0.1.0"])
+        files = with_skill("v2")
+        self.install(self.checkout(files), *self.client_args())
+        self.assert_holds(self.prefix, files)
+
+    def test_unrecorded_current_skill_is_recorded_without_rewriting(self):
+        files = with_skill("v1")
+        self.seed(self.prefix, files)
+        before = self.tree(self.prefix)
+        self.install(self.checkout(files), *self.client_args())
+        self.assertEqual(self.tree(self.prefix), before)
+        self.assert_recorded(self.prefix, files)
+
+    def check_force_replaces_an_edited_skill(self, script):
+        for client, names in SKILLS.items():
+            for name in names:
+                with self.subTest(client=client, name=name):
+                    shutil.rmtree(self.prefix, ignore_errors=True)
+                    self.write_record(self.prefix, with_skill("v1"))
+                    self.seed(self.prefix, {**with_skill("v1", client), name: b"mine\n"})
+                    line = self.override_line(self.stopped(script, *self.client_args(client)))
+                    self.run_override(line)
+                    files = with_skill("v2", client)
+                    self.assert_installed(self.prefix, files)
+                    path = self.prefix / name
+                    backups = list(path.parent.glob(f"{path.name}.local-*"))
+                    self.assertEqual([p.read_bytes() for p in backups], [b"mine\n"])
+                    self.assertRegex(backups[0].name, r"\.local-\d{14}$")
+                    self.assertEqual(
+                        self.files_in(self.prefix),
+                        {*files, backups[0].relative_to(self.prefix).as_posix()},
+                    )
+                    self.assert_no_temp_left()
+
+    def test_printed_override_replaces_an_edited_skill_after_download(self):
+        self.server.publish("testref", with_skill("v2"))
+        self.check_force_replaces_an_edited_skill(self.lone())
+
+    def test_printed_override_replaces_an_edited_skill_from_a_checkout(self):
+        self.check_force_replaces_an_edited_skill(self.checkout(with_skill("v2")))
+
+    def test_linked_skill_file_is_replaced_and_its_target_left(self):
+        self.install_old_skill_then_publish_new()
+        path, target = self.prefix / SKILLS["claude"][0], self.root / "mine.md"
+        target.write_bytes(b"mine\n")
+        os.remove(path)
+        self.symlink(str(target), str(path))
+        self.stopped(self.lone(), *self.client_args())
+        self.install(self.lone(), *self.client_args(), self.force_flag)
+        self.assert_holds(self.prefix, with_skill("v2"))
+        self.assertEqual(target.read_bytes(), b"mine\n")
+
     # --- write order and failures -----------------------------------------
 
     def test_unwritable_record_dir_is_an_error_before_any_rename(self):
@@ -640,6 +770,33 @@ class ShLocalEditTests(ShRunner, LocalEditContract, unittest.TestCase):
         self.assertEqual(result.returncode, 1, self.describe(result))
         self.assert_installed(self.prefix, self.v1)
         self.assert_recorded(self.prefix, self.v1)
+
+    def test_client_directory_replaced_by_a_link_meanwhile_is_not_written_through(self):
+        # od plays another user right after the preflight; mv does so between
+        # the first rename and the skill's.
+        victim = self.root / "victim"
+        victim.mkdir()
+        skill = self.prefix / ".claude" / "skills"
+        plant = (
+            f"[ -e \"$done\" ] || {{ : >\"$done\"; /bin/mv '{skill}' '{self.root}/moved';"
+            f" \"$real_ln\" -s '{victim}' '{skill}'; }}"
+        )
+        for tool in ("od", "mv"):
+            with self.subTest(tool=tool):
+                for leftover in (self.prefix, self.state_root, self.root / "moved",
+                                 self.root / "wrapped", self.root / "old"):
+                    shutil.rmtree(leftover, ignore_errors=True)
+                (self.root / "wrapped.done").unlink(missing_ok=True)
+                self.install(self.checkout(with_skill("v1"), "old"), *self.client_args())
+                (self.prefix / SKILLS["claude"][0]).unlink()
+                script = self.checkout(with_skill("v2"), tool)
+                env = dict(self.env, PATH=self.wrapped_path(plant, tool))
+                result = self.run_installer(script, *self.client_args(), env=env)
+                self.assertEqual(result.returncode, 1, self.describe(result))
+                self.assertIn(str(self.prefix / ".claude" / "skills"), result.stderr.decode())
+                self.assertEqual(list(victim.iterdir()), [])
+                self.assertEqual(list(self.prefix.glob(".pymolscripts-install*")), [])
+                self.assert_installed(self.prefix, configs("v1" if tool == "od" else "v2"))
 
     def force_while_a_link_is_planted(self, victim):
         """Run --force while another user who can write to DIR (--prefix in a
@@ -751,9 +908,9 @@ class ShLocalEditTests(ShRunner, LocalEditContract, unittest.TestCase):
         script.parent.mkdir()
         shutil.copy2(REPO / "install.ps1", script)
 
-        def run_pwsh():
+        def run_pwsh(*args):
             return subprocess.run(
-                pwsh.command(script, ["-Prefix", str(self.prefix)]),
+                pwsh.command(script, ["-Prefix", str(self.prefix), *args]),
                 check=False, env=self.env, stdin=subprocess.DEVNULL, capture_output=True, timeout=180,
             )
 
@@ -764,6 +921,15 @@ class ShLocalEditTests(ShRunner, LocalEditContract, unittest.TestCase):
         self.assertEqual(result.returncode, 0, self.describe(result))
         self.assert_installed(self.prefix, self.v2)
         self.assert_recorded(self.prefix, self.v2)
+
+        # Both keep the skill's records in the same place, too.
+        files = with_skill("v2")
+        self.install(self.checkout(files), *self.client_args())
+        (self.prefix / SKILLS["codex"][1]).write_bytes(b"mine\n")
+        self.server.publish("testref", files)
+        result = run_pwsh("-Client", "all")
+        self.assertEqual(result.returncode, 3, self.describe(result))
+        self.assertIn(f"edited: {self.prefix / SKILLS['codex'][1]}", result.stderr.decode())
 
 
 class PowerShellLocalEditContract(PowerShellRunner, LocalEditContract):
@@ -869,6 +1035,32 @@ class PowerShellLocalEditContract(PowerShellRunner, LocalEditContract):
             function, listing,
         )
         self.assertEqual(out.splitlines(), [f"{i} 0 True" for i in range(len(words))])
+
+    @unittest.skipIf(ON_WINDOWS, "id(1) plays the other user on Linux and macOS only")
+    def test_client_directory_replaced_by_a_link_meanwhile_is_not_written_through(self):
+        # The installer asks id who runs it, after the preflight.
+        victim = self.root / "victim"
+        victim.mkdir()
+        files = with_skill("v1")
+        script = self.checkout(files)
+        self.install(script, *self.client_args())
+        (self.prefix / SKILLS["claude"][0]).unlink()
+        skills = self.prefix / ".claude" / "skills"
+        bindir = self.root / "planting"
+        bindir.mkdir()
+        fake = bindir / "id"
+        fake.write_text(
+            f"#!/bin/sh\nmv '{skills}' '{self.root}/moved'\nln -s '{victim}' '{skills}'\n"
+            f"echo {os.geteuid()}\n"
+        )
+        fake.chmod(0o755)
+        env = dict(self.env, PATH=f"{bindir}{os.pathsep}{self.env['PATH']}")
+        result = self.run_installer(script, *self.client_args(), env=env)
+        self.assertTrue(skills.is_symlink(), "nothing was planted")
+        self.assertEqual(result.returncode, 1, self.describe(result))
+        self.assertIn(str(skills), result.stderr.decode())
+        self.assertEqual(list(victim.iterdir()), [])
+        self.assertEqual(list(self.prefix.glob(".pymolscripts-install*")), [])
 
     @unittest.skipUnless(ON_WINDOWS, "LOCALAPPDATA holds the record on Windows only")
     def test_record_dir_is_localappdata_on_windows(self):

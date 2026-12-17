@@ -1,7 +1,8 @@
 """Tests for install.sh and install.ps1: sources, replacing, failures, usage.
 
-The local-edit guard (records, exit 3, --force) is covered by
-test_local_edits.py; the fixtures both use live in support.py.
+Covers the startup files and the skill that --client (-Client) adds. The
+local-edit guard (records, exit 3, --force) is covered by test_local_edits.py;
+the fixtures both use live in support.py.
 
 install.sh runs under /bin/sh everywhere but Windows. install.ps1 runs under
 every PowerShell on PATH: pwsh, plus Windows PowerShell 5.1 on Windows.
@@ -26,11 +27,14 @@ from support import (  # noqa: E402
     ON_WINDOWS,
     PWSH,
     REPO,
+    SKILLS,
     WINDOWS_POWERSHELL,
     InstallerBase,
     PowerShellRunner,
     ShRunner,
     configs,
+    source_path,
+    with_skill,
 )
 
 
@@ -140,6 +144,256 @@ class InstallerContract(InstallerBase):
         del env["PYMOLSCRIPTS_REF"]
         self.install(self.lone(), self.prefix_flag, str(self.prefix), env=env)
         self.assert_installed(self.prefix, files)
+
+    # --- the agent skill ----------------------------------------------------
+
+    def client_args(self, client):
+        return (self.client_flag, client, self.prefix_flag, str(self.prefix))
+
+    def check_default_run_installs_no_skill(self, script):
+        files = configs("plain")
+        self.install(script)
+        self.assert_installed(self.home, files)
+        self.assert_recorded(self.home, files)
+        for client_dir in (".codex", ".claude"):
+            self.assertFalse((self.home / client_dir).exists(), f"created {client_dir}")
+        self.assertEqual([path for path in self.server.requests if "skills" in path], [])
+
+    def test_default_run_creates_no_client_directories_from_a_checkout(self):
+        self.check_default_run_installs_no_skill(self.checkout(with_skill("plain")))
+
+    def test_default_run_creates_no_client_directories_after_download(self):
+        self.server.publish("testref", with_skill("plain"))
+        self.check_default_run_installs_no_skill(self.lone())
+
+    def test_client_installs_the_skill_from_a_checkout(self):
+        script = self.checkout(with_skill("checkout"))
+        for client in SKILLS:
+            with self.subTest(client=client):
+                prefix = self.root / client
+                files = with_skill("checkout", client)
+                result = self.install(
+                    script, self.client_flag, client, self.prefix_flag, str(prefix)
+                )
+                self.assert_holds(prefix, files)
+                self.assertEqual(
+                    result.stdout.decode().splitlines(),
+                    [f"PyMOLScripts: installed {prefix / name}" for name in files],
+                )
+        self.assertEqual(self.server.requests, [])
+
+    def test_client_installs_the_skill_by_download(self):
+        self.server.publish("testref", with_skill("served"))
+        for client in SKILLS:
+            with self.subTest(client=client):
+                prefix = self.root / client
+                files = with_skill("served", client)
+                self.server.requests.clear()
+                self.install(
+                    self.lone(), self.client_flag, client, self.prefix_flag, str(prefix)
+                )
+                self.assert_holds(prefix, files)
+                # Both clients get one SKILL.md, fetched once.
+                self.assertEqual(
+                    sorted(self.server.requests),
+                    sorted({f"/base/testref/{source_path(name)}" for name in files}),
+                )
+
+    def test_client_installs_into_home(self):
+        files = with_skill("home")
+        self.install(self.checkout(files), self.client_flag, "all")
+        self.assert_installed(self.home, files)
+        self.assert_recorded(self.home, files)
+        if not ON_WINDOWS:
+            for path in self.state_root.rglob("*"):
+                if path.is_dir():
+                    self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o700, path)
+
+    @unittest.skipUnless((REPO / ".git").exists(), "not a git checkout")
+    def test_repository_checkout_installs_its_skill_byte_for_byte(self):
+        sources = {name: (REPO / source_path(name)).read_bytes() for name in SKILLS["all"]}
+        for name, body in sources.items():
+            self.assertNotIn(b"\r", body, f"{name}: a download has LF only")
+        self.install(REPO / self.script_name, *self.client_args("all"))
+        self.assert_installed(self.prefix, sources)
+        self.assertEqual(self.server.requests, [])
+
+    def test_client_updates_the_skill(self):
+        self.install(self.checkout(with_skill("old"), "old"), *self.client_args("all"))
+        files = with_skill("new")
+        result = self.install(self.checkout(files), *self.client_args("all"))
+        self.assert_holds(self.prefix, files)
+        self.assertEqual(
+            result.stdout.decode().splitlines(),
+            [f"PyMOLScripts: updated {self.prefix / name}" for name in files],
+        )
+
+    def check_second_client_run_writes_nothing(self, script):
+        self.install(script, *self.client_args("all"))
+        for top in (self.prefix, self.state_root):
+            self.age(*top.rglob("*"), top)
+        before = self.tree(self.prefix), self.tree(self.state_root)
+        result = self.install(script, *self.client_args("all"))
+        self.assertEqual((self.tree(self.prefix), self.tree(self.state_root)), before)
+        lines = result.stdout.decode().splitlines()
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn("skill", lines[0])
+        self.assertIn("already current", lines[0])
+        self.assert_no_temp_left()
+
+    def test_current_skill_is_left_untouched_from_a_checkout(self):
+        self.check_second_client_run_writes_nothing(self.checkout(with_skill("current")))
+
+    def test_current_skill_is_left_untouched_after_download(self):
+        self.server.publish("testref", with_skill("current"))
+        self.check_second_client_run_writes_nothing(self.lone())
+
+    def test_client_added_later_installs_only_the_skill(self):
+        files = with_skill("same")
+        script = self.checkout(files)
+        self.install(script, self.prefix_flag, str(self.prefix))
+        result = self.install(script, *self.client_args("all"))
+        self.assertEqual(
+            result.stdout.decode().splitlines(),
+            [f"PyMOLScripts: installed {self.prefix / name}" for name in SKILLS["all"]],
+        )
+        self.assert_holds(self.prefix, files)
+
+    def test_run_without_client_leaves_an_installed_skill_alone(self):
+        self.install(self.checkout(with_skill("old"), "old"), *self.client_args("all"))
+        edited = self.prefix / SKILLS["claude"][0]
+        edited.write_bytes(b"mine\n")
+        self.install(self.checkout(with_skill("new")), self.prefix_flag, str(self.prefix))
+        self.assert_installed(self.prefix, configs("new"))
+        self.assertEqual(edited.read_bytes(), b"mine\n")
+        self.assert_installed(self.prefix, {k: with_skill("old")[k] for k in SKILLS["codex"]})
+
+    def test_other_files_in_the_skill_directory_are_left_alone(self):
+        files = with_skill("new")
+        mine = {
+            ".codex/skills/pymol-figures/notes.md": b"mine\n",
+            ".codex/skills/other/SKILL.md": b"other\n",
+            ".claude/settings.json": b"{}\n",
+        }
+        self.seed(self.prefix, mine)
+        self.install(self.checkout(files), *self.client_args("all"))
+        self.assert_installed(self.prefix, {**files, **mine})
+        self.assertEqual(self.files_in(self.prefix), {*files, *mine})
+
+    def test_checkout_without_the_skill_downloads_everything(self):
+        files = with_skill("served")
+        self.server.publish("testref", files)
+        self.install(self.checkout(configs("local")), *self.client_args("all"))
+        self.assert_holds(self.prefix, files)
+
+    def test_skill_that_others_planted_beside_the_installer_is_ignored(self):
+        files = with_skill("served")
+        self.server.publish("testref", files)
+        script = self.checkout(with_skill("planted"))
+        skill = script.parent / "skills"
+        env = self.foreign_env(skill, *skill.rglob("*"))
+        self.install(script, *self.client_args("all"), env=env)
+        self.assert_holds(self.prefix, files)
+
+    def test_symlink_in_the_checkouts_skill_downloads_instead(self):
+        files = with_skill("served")
+        self.server.publish("testref", files)
+        links = ("skills", "skills/pymol-figures", "skills/pymol-figures/agents",
+                 "skills/pymol-figures/SKILL.md")
+        for i, link in enumerate(links):
+            with self.subTest(link=link):
+                script = self.checkout(with_skill("linked"), f"linked{i}")
+                path, real = script.parent / link, self.root / f"real{i}"
+                os.rename(path, real)
+                self.symlink(str(real), str(path), target_is_directory=real.is_dir())
+                prefix = self.root / f"prefix{i}"
+                result = self.install(
+                    script, self.client_flag, "all", self.prefix_flag, str(prefix)
+                )
+                self.assert_holds(prefix, files)
+                self.assertIn(str(script.parent / "skills"), result.stderr.decode())
+
+    def test_ref_without_the_skill_changes_nothing(self):
+        files = with_skill("new")
+        self.install(self.checkout(configs("old")), self.prefix_flag, str(self.prefix))
+        before = self.tree(self.prefix), self.tree(self.state_root)
+        for missing in ("SKILL.md", "openai.yaml"):
+            with self.subTest(missing=missing):
+                self.server.files.clear()
+                self.server.publish(
+                    "testref", {k: v for k, v in files.items() if not k.endswith(missing)}
+                )
+                result = self.run_installer(self.lone(), *self.client_args("codex"))
+                self.assertEqual(result.returncode, 1, self.describe(result))
+                self.assertIn("/base/testref/skills/pymol-figures/", result.stderr.decode())
+                self.assertIn(missing, result.stderr.decode())
+                self.assertEqual((self.tree(self.prefix), self.tree(self.state_root)), before)
+                self.assert_no_temp_left()
+
+    def test_links_and_files_in_place_of_client_directories_are_refused(self):
+        # Writing through one would change a directory kept somewhere else,
+        # such as another repository that a dotfiles manager links into place.
+        self.install(self.checkout(with_skill("old"), "old"), *self.client_args("all"))
+        script = self.checkout(with_skill("new"))
+        directories = sorted({
+            parent.as_posix() for name in SKILLS["all"] for parent in Path(name).parents
+        } - {"."})
+        self.assertEqual(len(directories), 7, directories)
+        kinds = ["link", "dangling", "file"] + (["junction"] if ON_WINDOWS else [])
+        away = self.root / "away"
+        for directory in directories:
+            for kind in kinds:
+                with self.subTest(directory=directory, kind=kind):
+                    path = self.prefix / directory
+                    os.rename(path, away)
+                    if kind == "file":
+                        path.write_bytes(b"a file\n")
+                    elif kind == "junction":
+                        import _winapi
+                        _winapi.CreateJunction(str(away), str(path))
+                    else:
+                        target = away if kind == "link" else self.root / "gone"
+                        self.symlink(str(target), str(path), target_is_directory=True)
+                    before = [self.tree(top) for top in (self.prefix, away, self.state_root)]
+                    for force in ((), (self.force_flag,)):
+                        result = self.stopped(script, *self.client_args("all"), *force)
+                        self.assertIn(str(path), result.stderr.decode())
+                        self.assertNotIn(self.force_flag, result.stderr.decode())
+                        self.assertEqual(
+                            [self.tree(top) for top in (self.prefix, away, self.state_root)],
+                            before,
+                        )
+                    self.assertFalse((self.root / "gone").exists(), "wrote through the link")
+                    if kind == "junction":
+                        os.rmdir(path)
+                    elif ON_WINDOWS and kind != "file":
+                        os.rmdir(path)  # a directory link
+                    else:
+                        os.remove(path)
+                    os.rename(away, path)
+
+    def test_link_in_a_client_directory_not_selected_is_no_concern(self):
+        real = self.root / "real"
+        real.mkdir()
+        self.prefix.mkdir()
+        self.symlink(str(real), str(self.prefix / ".claude"), target_is_directory=True)
+        files = with_skill("new", "codex")
+        self.install(self.checkout(with_skill("new")), *self.client_args("codex"))
+        self.assert_installed(self.prefix, files)
+        self.assert_recorded(self.prefix, files)
+        self.assertEqual(list(real.iterdir()), [])
+
+    def test_skill_file_that_is_a_directory_is_an_error(self):
+        path = self.prefix / SKILLS["claude"][0]
+        path.mkdir(parents=True)
+        before = self.tree(self.prefix)
+        result = self.run_installer(
+            self.checkout(with_skill("new")), *self.client_args("claude")
+        )
+        self.assertEqual(result.returncode, 1, self.describe(result))
+        self.assertIn(str(path), result.stderr.decode())
+        self.assertEqual(self.tree(self.prefix), before)
+        self.assertFalse(self.state_root.exists())
 
     # --- replacing ----------------------------------------------------------
 
@@ -301,7 +555,7 @@ class InstallerContract(InstallerBase):
         result = self.run_installer(self.checkout(configs("new")), self.help_flag)
         self.assertEqual(result.returncode, 0, self.describe(result))
         self.assertIn(b"Usage:", result.stdout)
-        for word in (self.force_flag, ".pymolrc.local.pml", "3 stopped"):
+        for word in (self.force_flag, self.client_flag, ".pymolrc.local.pml", "3 stopped"):
             self.assertIn(word.encode(), result.stdout)
         self.assertFalse((self.home / ".pymolrc").exists())
         self.assertFalse(self.state_root.exists())
@@ -386,10 +640,16 @@ class ShInstallerTests(ShRunner, InstallerContract, unittest.TestCase):
         self.assertIn("HOME is not set", result.stderr.decode())
 
     def test_new_files_follow_the_umask(self):
-        self.install(self.checkout(configs("new")), "--prefix", str(self.prefix), umask=0o027)
-        for name in NAMES:
-            mode = stat.S_IMODE(os.stat(self.prefix / name).st_mode)
-            self.assertEqual(mode, 0o640, f"{name}: {oct(mode)}")
+        files = with_skill("new")
+        self.install(self.checkout(files), *self.client_args("all"), umask=0o027)
+        for path in self.prefix.rglob("*"):
+            mode = stat.S_IMODE(os.stat(path).st_mode)
+            self.assertEqual(mode, 0o750 if path.is_dir() else 0o640, f"{path}: {oct(mode)}")
+
+    def test_client_takes_its_value_after_an_equals_sign(self):
+        files = with_skill("new", "claude")
+        self.install(self.checkout(files), "--client=claude", "--prefix", str(self.prefix))
+        self.assert_holds(self.prefix, files)
 
 
 class PowerShellContract(PowerShellRunner, InstallerContract):

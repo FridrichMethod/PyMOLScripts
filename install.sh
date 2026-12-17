@@ -1,17 +1,25 @@
 #!/bin/sh
 # Install the PyMOL startup files configs/.pymolrc and configs/.pymolrc.py as
-# DIR/.pymolrc and DIR/.pymolrc.py, where DIR is --prefix or $HOME.
+# DIR/.pymolrc and DIR/.pymolrc.py, where DIR is --prefix or $HOME. With
+# --client, also install the agent skill skills/pymol-figures for that client:
+#   codex   DIR/.codex/skills/pymol-figures/SKILL.md and agents/openai.yaml
+#   claude  DIR/.claude/skills/pymol-figures/SKILL.md
+#   all     both
+# Without it, nothing is created or changed in DIR/.codex and DIR/.claude.
 #
 #   (installer=$(curl -fsSL https://raw.githubusercontent.com/FridrichMethod/PyMOLScripts/main/install.sh) &&
 #     [ -n "$installer" ] && printf '%s\n' "$installer" | sh -s)
-#   ./install.sh [--prefix DIR] [--force]   # from a clone: install the clone's copies
+#   # from a clone: install the clone's copies
+#   ./install.sh [--prefix DIR] [--client codex|claude|all] [--force]
 #
-# Source: the configs/ directory next to this script when the script is named
-# install.sh, sits in a git checkout (.git next to it), configs/ holds both
-# files, and .git, configs/ and both files belong to the user running it and
-# are not symlinks; otherwise both are downloaded (curl, or wget without curl)
+# Source: the configs/ directory next to this script (with --client, skills/
+# too) when the script is named install.sh, sits in a git checkout (.git next
+# to it) that holds every selected file, and .git, those files and the
+# directories that lead to them belong to the user running it and are not
+# symlinks; otherwise every file is downloaded (curl, or wget without curl)
 # from
 #   ${PYMOLSCRIPTS_BASE_URL:-https://raw.githubusercontent.com/FridrichMethod/PyMOLScripts}/${PYMOLSCRIPTS_REF:-main}/configs/<name>
+# or, for the skill, .../skills/pymol-figures/<name>.
 # A copy run from a shared directory such as /tmp therefore never installs a
 # .git and configs/ that someone else put next to it, whatever its name.
 #
@@ -19,12 +27,12 @@
 # of the bytes it wrote, the record, at
 #   ${XDG_STATE_HOME:-$HOME/.local/state}/pymolscripts/installed<DIR>/<name>
 # (XDG_STATE_HOME only when it is absolute), in a directory created private.
-# Before writing anything it classifies both files, treating CRLF as LF
-# because PyMOL's File > Edit pymolrc saves these CRLF files with LF:
+# Before writing anything it classifies every selected file, treating CRLF as
+# LF because PyMOL's File > Edit pymolrc saves the CRLF configs with LF:
 #   - absent, or a dangling symlink: installed;
 #   - byte-identical to the new upstream: left alone, and only recorded;
-#   - otherwise equal to the new upstream, to the record or, with no record,
-#     to a known release pair or the legacy download: updated;
+#   - otherwise equal to the new upstream, to the record or, for a config with
+#     no record, to a known release pair or the legacy download: updated;
 #   - anything else is a local edit: nothing at all is written, a message on
 #     stderr says how to keep or overwrite the edit, and the exit status is 3.
 # --force overwrites local edits after copying each edited regular file to
@@ -34,14 +42,19 @@
 # left untouched.
 # Host-only settings belong in DIR/.pymolrc.local.pml, which PyMOL runs after
 # both files and this installer never touches.
+# A symlink, or anything else that is not a directory, in place of a directory
+# between DIR and a skill file is never written through, not even with
+# --force: nothing at all is written and the exit status is 3. Other files in
+# the skill directories are left alone.
 #
 # Changed files are written to a temporary directory inside DIR and renamed
 # into place, which replaces a symlink instead of writing through it; nothing
-# is renamed unless both files were fetched, and the records are written only
+# is renamed unless every file was fetched, and the records are written only
 # after the renames, so an interrupted run never makes the next one stop.
 #
 # Exit status: 0 success (including "already current"), 1 error, 2 usage
-# error, 3 stopped for a local edit (nothing was changed).
+# error, 3 stopped for a local edit or a link to a client directory (nothing
+# was changed).
 
 set -u
 
@@ -52,9 +65,10 @@ legacy_ref=41785ca151497dce4e613ef9e19f812102a7b564
 
 usage() {
     cat <<'EOF'
-Usage: install.sh [--prefix DIR] [--force]
+Usage: install.sh [--prefix DIR] [--client codex|claude|all] [--force]
 
-Install PyMOLScripts' .pymolrc and .pymolrc.py into DIR (default: $HOME).
+Install PyMOLScripts' .pymolrc and .pymolrc.py into DIR (default: $HOME) and,
+with --client, the pymol-figures skill for Codex, Claude Code or both.
 Rerun the same command to update; files that are already current are left
 untouched. A copy of what was installed is kept under
 ${XDG_STATE_HOME:-$HOME/.local/state}/pymolscripts. A file that differs from
@@ -67,6 +81,9 @@ never touches it.
 
 Options:
   --prefix DIR  absolute directory to install into (default: $HOME)
+  --client codex|claude|all
+                also install the pymol-figures skill in
+                DIR/.codex/skills, DIR/.claude/skills or both
   --force       overwrite local edits, first copying each edited file to
                 DIR/<name>.local-YYYYmmddHHMMSS
   -h, --help    show this help and exit
@@ -78,7 +95,7 @@ Environment:
   XDG_STATE_HOME         where the copies are kept (default: $HOME/.local/state)
 
 Exit status: 0 done or already current, 1 error, 2 usage error,
-3 stopped for a local edit (nothing was changed).
+3 stopped for a local edit or a linked client directory (nothing was changed).
 EOF
 }
 
@@ -120,11 +137,20 @@ quote() {
     printf "'%s%s'" "$q_done" "$q_rest"
 }
 
+# set_client VALUE: check the value of --client and keep it in client.
+set_client() {
+    case $1 in
+        codex | claude | all) client=$1 ;;
+        *) usage_error "--client needs codex, claude or all: '$1'" ;;
+    esac
+}
+
 # --- arguments -------------------------------------------------------------
 
 prefix=
 prefix_set=0
 force=0
+client=
 while [ $# -gt 0 ]; do
     case $1 in
         --prefix)
@@ -136,6 +162,14 @@ while [ $# -gt 0 ]; do
         --prefix=*)
             prefix=${1#--prefix=}
             prefix_set=1
+            shift
+            ;;
+        --client)
+            set_client "${2:-}"
+            shift 2
+            ;;
+        --client=*)
+            set_client "${1#--client=}"
             shift
             ;;
         --force)
@@ -182,12 +216,57 @@ case $state_home in
 esac
 record_dir=${state_home%/}/pymolscripts/installed$dir
 
+# The files to install, named relative to DIR, are the positional parameters
+# from here on: unlike a list in a variable, zsh loops over them as sh does.
+set -- .pymolrc .pymolrc.py
+files_shown='.pymolrc and .pymolrc.py'
+[ -z "$client" ] || files_shown='.pymolrc, .pymolrc.py and the pymol-figures skill'
+case $client in
+    codex | all)
+        set -- "$@" .codex/skills/pymol-figures/SKILL.md \
+            .codex/skills/pymol-figures/agents/openai.yaml
+        ;;
+esac
+case $client in
+    claude | all) set -- "$@" .claude/skills/pymol-figures/SKILL.md ;;
+esac
+
+# source_of NAME: set `from` to the path in the repository of DIR/NAME.
+source_of() {
+    case $1 in
+        */*) from=${1#*/} ;; # skills/pymol-figures/..., without the client
+        *) from=configs/$1 ;;
+    esac
+}
+
 # --- preflight: refuse what a rename cannot replace -------------------------
+
+# blocked NAME: a directory between DIR and NAME is a symlink, dangling or
+# not, or is no directory. Sets `barrier` to the first one. Nothing is written
+# through it, not even with --force: what it leads to is kept somewhere else.
+blocked() {
+    barrier=$dir
+    p_rest=$1
+    while [ "$p_rest" != "${p_rest#*/}" ]; do
+        barrier=$barrier/${p_rest%%/*}
+        p_rest=${p_rest#*/}
+        [ ! -L "$barrier" ] || return 0
+        [ -d "$barrier" ] || [ ! -e "$barrier" ] || return 0
+    done
+    return 1
+}
 
 if [ -e "$dir_shown" ] && [ ! -d "$dir_shown" ]; then
     die "$dir_shown exists and is not a directory"
 fi
-for name in .pymolrc .pymolrc.py; do
+for name in "$@"; do
+    if blocked "$name"; then
+        {
+            printf '%s: stopped: %s is a symlink or not a directory; nothing was changed.\n' "$prog" "$barrier"
+            printf 'Put a directory in its place and rerun, or leave that client out.\n'
+        } >&2
+        exit 3
+    fi
     if [ -d "$dir/$name" ]; then
         die "$dir/$name is a directory or a link to one; remove it and rerun"
     fi
@@ -269,7 +348,17 @@ fetch() {
     [ -s "$2" ] || die "downloaded file is empty: $1"
 }
 
-# Run from a file named install.sh in a git checkout: install its configs.
+# own FROM: the checkout's FROM and the directories that lead to it are mine.
+own() {
+    o_path=$1
+    while mine "$script_dir/$o_path"; do
+        [ "$o_path" != "${o_path%/*}" ] || return 0
+        o_path=${o_path%/*}
+    done
+    return 1
+}
+
+# Run from a file named install.sh in a git checkout: install its files.
 # When piped to `sh -s`, $0 names the shell.
 src=
 case $0 in
@@ -277,17 +366,25 @@ case $0 in
     */install.sh) script_dir=${0%/*} ;;
     *) script_dir= ;;
 esac
-if [ -n "$script_dir" ] && [ -f "$0" ] && [ -e "$script_dir/.git" ] &&
-    [ -f "$script_dir/configs/.pymolrc" ] && [ -f "$script_dir/configs/.pymolrc.py" ]; then
+if [ -n "$script_dir" ] && [ -f "$0" ] && [ -e "$script_dir/.git" ]; then
+    src=$script_dir
+    for name in "$@"; do
+        source_of "$name"
+        [ -f "$script_dir/$from" ] || src=
+    done
+fi
+if [ -n "$src" ]; then
     # In a shared directory such as /tmp anyone can create .git and configs/
     # beside a copy of this script, so only the user's own are a checkout.
-    if mine "$script_dir/.git" && mine "$script_dir/configs" &&
-        mine "$script_dir/configs/.pymolrc" && mine "$script_dir/configs/.pymolrc.py"; then
-        src=$script_dir/configs
-    else
-        printf '%s: note: ignoring %s: it, its files and .git must be yours and no symlinks; downloading instead\n' \
-            "$prog" "$script_dir/configs" >&2
-    fi
+    for name in "$@"; do
+        source_of "$name"
+        if ! mine "$script_dir/.git" || ! own "$from"; then
+            printf '%s: note: ignoring %s: it, its files and .git must be yours and no symlinks; downloading instead\n' \
+                "$prog" "$script_dir/${from%%/*}" >&2
+            src=
+            break
+        fi
+    done
 fi
 if [ -z "$src" ]; then
     if command -v curl >/dev/null 2>&1; then
@@ -304,8 +401,11 @@ if [ -z "$src" ]; then
     tmp_root=${tmp_root%/}
     stage=$(mktemp -d "$tmp_root/pymolscripts-install.XXXXXX" 2>/dev/null) ||
         die "cannot create a temporary directory in $tmp_root"
-    for name in .pymolrc .pymolrc.py; do
-        fetch "$base_url/$ref/configs/$name" "$stage/$name"
+    for name in "$@"; do
+        source_of "$name"
+        [ ! -f "$stage/$from" ] || continue # both clients get one SKILL.md
+        mkdir -p "$stage/${from%/*}" || die "cannot write to $stage"
+        fetch "$base_url/$ref/$from" "$stage/$from"
     done
     src=$stage
 fi
@@ -360,7 +460,8 @@ known_pair() {
 classify() {
     c_dest=$dir/$1
     c_record=$record_dir/$1
-    read_bytes "$src/$1"
+    source_of "$1"
+    read_bytes "$src/$from"
     c_upstream=$bytes
     c_has_record=0
     stale=1
@@ -385,6 +486,8 @@ classify() {
     same_text "$found" "$c_upstream" && return 0
     if [ "$c_has_record" = 1 ]; then
         same_text "$found" "$c_recorded" && return 0
+    elif [ "$from" != "configs/$1" ]; then
+        : # only the configs were ever installed without a record
     elif known_pair; then
         return 0
     elif [ -n "$stage" ]; then
@@ -401,20 +504,26 @@ classify() {
 store() {
     case $1 in
         .pymolrc) rc_action=$action rc_found=$found rc_link=$link rc_stale=$stale rc_kept=$kept ;;
-        *) py_action=$action py_found=$found py_link=$link py_stale=$stale py_kept=$kept ;;
+        .pymolrc.py) py_action=$action py_found=$found py_link=$link py_stale=$stale py_kept=$kept ;;
+        .codex/*.md) cx_action=$action cx_found=$found cx_link=$link cx_stale=$stale cx_kept=$kept ;;
+        .codex/*) cy_action=$action cy_found=$found cy_link=$link cy_stale=$stale cy_kept=$kept ;;
+        *) cl_action=$action cl_found=$found cl_link=$link cl_stale=$stale cl_kept=$kept ;;
     esac
 }
 load() {
     case $1 in
         .pymolrc) action=$rc_action found=$rc_found link=$rc_link stale=$rc_stale kept=$rc_kept ;;
-        *) action=$py_action found=$py_found link=$py_link stale=$py_stale kept=$py_kept ;;
+        .pymolrc.py) action=$py_action found=$py_found link=$py_link stale=$py_stale kept=$py_kept ;;
+        .codex/*.md) action=$cx_action found=$cx_found link=$cx_link stale=$cx_stale kept=$cx_kept ;;
+        .codex/*) action=$cy_action found=$cy_found link=$cy_link stale=$cy_stale kept=$cy_kept ;;
+        *) action=$cl_action found=$cl_found link=$cl_link stale=$cl_stale kept=$cl_kept ;;
     esac
 }
 
 edited=0
 writes=0 # files to write
 needed=0 # files or records to write
-for name in .pymolrc .pymolrc.py; do
+for name in "$@"; do
     classify "$name"
     kept=
     store "$name"
@@ -428,7 +537,7 @@ done
 # --- stop for a local edit ---------------------------------------------------
 
 # The command that reruns this installer with --force. A download takes the
-# installer from main, as the README does, and only the configs from
+# installer from main, as the README does, and only what it installs from
 # PYMOLSCRIPTS_REF: the installer at an older ref has no --force, or is none.
 override_command() {
     if [ -z "$stage" ]; then
@@ -450,16 +559,25 @@ override_command() {
         o_cmd="$o_cmd sh -s -- --force"
     fi
     [ "$prefix_set" = 0 ] || o_cmd="$o_cmd --prefix $(quote "$dir_shown")"
+    [ -z "$client" ] || o_cmd="$o_cmd --client $client"
     [ -z "$stage" ] || o_cmd="$o_cmd)"
     printf '%s\n' "$o_cmd"
 }
 
-# At most 10 lines, so that a caller keeping the last 20 lines keeps it all.
+# report_edits NAME...: at most 18 lines (10 without --client), so that a
+# caller keeping the last 20 lines keeps it all.
 report_edits() {
+    r_config=0
+    r_skill=0
     printf '%s: stopped: a local edit would be overwritten; nothing was changed.\n' "$prog"
-    for name in .pymolrc .pymolrc.py; do
+    for name in "$@"; do
         load "$name"
         [ "$action" = edited ] || continue
+        source_of "$name"
+        case $from in
+            configs/*) r_config=1 ;;
+            *) r_skill=1 ;;
+        esac
         if [ "$link" = 1 ]; then
             printf '  edited: %s (a symlink; --force replaces it, not its target)\n' "$dir/$name"
         else
@@ -469,32 +587,41 @@ report_edits() {
             printf '    see the edit: diff -u %s %s\n' \
                 "$(quote "$record_dir/$name")" "$(quote "$dir/$name")"
         elif [ -n "$stage" ]; then
-            printf '    compare with: %s\n' "$base_url/$ref/configs/$name"
+            printf '    compare with: %s\n' "$base_url/$ref/$from"
         else
-            printf '    compare with: %s\n' "$src/$name"
+            printf '    compare with: %s\n' "$src/$from"
         fi
     done
-    printf 'To keep an edit, commit it to configs/ in PyMOLScripts (the next run then\n'
-    printf 'finds it current), or move host-only settings to %s,\n' "$dir/.pymolrc.local.pml"
-    printf 'which PyMOL runs after both files and this installer never touches.\n'
+    if [ "$r_config" = 1 ]; then
+        printf 'To keep an edit, commit it to configs/ in PyMOLScripts (the next run then\n'
+        printf 'finds it current), or move host-only settings to %s,\n' "$dir/.pymolrc.local.pml"
+        printf 'which PyMOL runs after both files and this installer never touches.\n'
+    fi
+    if [ "$r_skill" = 1 ]; then
+        printf 'To keep a skill edit, commit it to skills/pymol-figures/ in PyMOLScripts (the\n'
+        printf 'next run then finds it current), or move it to a skill with another name.\n'
+    fi
     printf 'To overwrite instead, keeping each edited file as <name>.local-<time>:\n'
     printf '  %s\n' "$(override_command)"
 }
 
 if [ "$edited" = 1 ] && [ "$force" = 0 ]; then
-    report_edits >&2
+    report_edits "$@" >&2
     exit 3
 fi
 if [ "$needed" = 0 ]; then
-    say ".pymolrc and .pymolrc.py in $dir_shown are already current"
+    say "$files_shown in $dir_shown are already current"
     exit 0
 fi
 
 # --- write -------------------------------------------------------------------
 
-# The record directory comes first, so that a broken state directory stops
+# The record directories come first, so that a broken state directory stops
 # the run before anything in DIR changes.
-err=$(umask 077 && mkdir -p "$record_dir" 2>&1) || die "cannot create $record_dir: $err"
+for name in "$@"; do
+    record=$record_dir/$name
+    err=$(umask 077 && mkdir -p "${record%/*}" 2>&1) || die "cannot create ${record%/*}: $err"
+done
 
 # backup NAME: keep the edited DIR/NAME as a free DIR/NAME.local-<time>, and
 # set b_path to that name. Another user who can write to DIR could plant a
@@ -528,6 +655,7 @@ backup() {
 
 # unchanged NAME: DIR/NAME still holds what classify found there.
 unchanged() {
+    ! blocked "$1" || return 1
     if [ "$action" = install ]; then
         [ ! -e "$dir/$1" ]
     else
@@ -544,14 +672,20 @@ if [ "$writes" = 1 ]; then
     fi
     work=$(mktemp -d "$dir/.pymolscripts-install.XXXXXX" 2>/dev/null) ||
         die "cannot create a temporary directory in $dir_shown"
-    for name in .pymolrc .pymolrc.py; do
+    for name in "$@"; do
         load "$name"
         [ "$action" != current ] || continue
-        err=$(cat "$src/$name" 2>&1 >"$work/$name") || die "cannot write $work/$name: $err"
+        source_of "$name"
+        if [ "$from" != "configs/$name" ]; then
+            ! blocked "$name" || die "$barrier changed while installing; nothing was changed, rerun to check it again"
+            err=$(mkdir -p "$work/${name%/*}" "$dir/${name%/*}" 2>&1) ||
+                die "cannot create $dir/${name%/*}: $err"
+        fi
+        err=$(cat "$src/$from" 2>&1 >"$work/$name") || die "cannot write $work/$name: $err"
     done
     # Every backup before the first rename, so that a backup that fails
     # stops the run with nothing replaced.
-    for name in .pymolrc .pymolrc.py; do
+    for name in "$@"; do
         load "$name"
         if [ "$action" = edited ] && [ "$link" = 0 ]; then
             backup "$name"
@@ -559,7 +693,7 @@ if [ "$writes" = 1 ]; then
             store "$name"
         fi
     done
-    for name in .pymolrc .pymolrc.py; do
+    for name in "$@"; do
         load "$name"
         [ "$action" != current ] || continue
         dest=$dir/$name
@@ -592,16 +726,17 @@ fi
 
 # Records last: a run that stops before here leaves files the next run finds
 # current, never a record newer than the file it describes.
-for name in .pymolrc .pymolrc.py; do
+for name in "$@"; do
     load "$name"
     [ "$stale" = 1 ] || continue
+    source_of "$name"
     partial=$(mktemp "$record_dir/.record.XXXXXX" 2>/dev/null) ||
         die "cannot write a record in $record_dir; the next run writes it"
-    err=$(cat "$src/$name" 2>&1 >"$partial") || die "cannot write $partial: $err"
+    err=$(cat "$src/$from" 2>&1 >"$partial") || die "cannot write $partial: $err"
     err=$(mv -f "$partial" "$record_dir/$name" 2>&1) ||
         die "cannot rename $partial to $record_dir/$name: $err"
     partial=
 done
 
-[ "$wrote" = 1 ] || say ".pymolrc and .pymolrc.py in $dir_shown are already current"
+[ "$wrote" = 1 ] || say "$files_shown in $dir_shown are already current"
 exit 0

@@ -2,7 +2,7 @@
 
 A collection of PyMOL settings for molecular visualization and rendering.
 
-[Install or update](#install-or-update) &middot; [Startup extras](#startup-extras) &middot; [Local edits](#local-edits) &middot; [Gallery](#gallery) &middot; [Codex skill](#pymol-figure-skill)
+[Install or update](#install-or-update) &middot; [Startup extras](#startup-extras) &middot; [Local edits](#local-edits) &middot; [Gallery](#gallery) &middot; [Agent skill](#pymol-figure-skill)
 
 ## Usage
 
@@ -61,8 +61,8 @@ from `main`. Rerun the same command to update.
 **Source ZIP users** should set `PYMOLSCRIPTS_REF` to the archive's tag
 before running the bundled installer. An archive has no `.git`, so the
 installer downloads the configs and defaults to `main`. In download mode
-`PYMOLSCRIPTS_REF` selects the configs only. The commands above fetch the
-installer itself from `main`. You can also use these commands with
+`PYMOLSCRIPTS_REF` selects the installed files only. The commands above fetch
+the installer itself from `main`. You can also use these commands with
 `PYMOLSCRIPTS_REF` set to `v0.1.0` or `v0.1.1` to retrieve the original
 configs from those tags, which predate the installers.
 
@@ -70,6 +70,11 @@ The installers trust local files only when run under their original name
 next to your own `.git`, `configs/` and both config files, with no symlinks
 among them. Otherwise they download both files. Use `--prefix DIR` or
 `-Prefix DIR` to install into another absolute directory.
+
+These commands install only the two startup files. Add `--client` or
+`-Client` to install the [agent skill](#pymol-figure-skill) with them. The
+skill files in `skills/` must then meet the same conditions as `configs/`,
+or the installers download everything.
 
 ### Startup extras
 
@@ -90,7 +95,7 @@ Python's import path. Gallery scripts fetch their own inputs.
 
 The installer keeps a record of each installed file under
 `${XDG_STATE_HOME:-$HOME/.local/state}/pymolscripts/` on Linux and macOS,
-or `%LOCALAPPDATA%\pymolscripts\` on Windows. An update checks both files
+or `%LOCALAPPDATA%\pymolscripts\` on Windows. An update checks every file
 before writing, ignores CRLF versus LF for edit detection, leaves identical
 files alone and restores missing files. It replaces changed files one at a
 time by rename. Replacing a symlink leaves its target untouched.
@@ -100,20 +105,27 @@ It recognizes an intact pair of regular files without records. The shell
 installer uses `sha256sum` or `shasum` for this check. Downloads also recognize
 individual files written by the earlier installer before it kept records.
 
-If an edit would be overwritten, the installer stops before changing either
+If an edit would be overwritten, the installer stops before changing any
 file. Inspect the diff it suggests or open **File > Edit pymolrc** in PyMOL.
 Keep host-specific PyMOL commands in `~/.pymolrc.local.pml`, which runs
 after both files. The installer leaves it alone.
+
+The same checks cover the skill files when you select a client, so an edited
+`SKILL.md` also stops the update of the startup files. To keep your own
+version, move it to a skill with another name. The installer also stops,
+even with `--force` or `-Force`, if a directory that leads to a skill file,
+such as `~/.claude`, is a symlink or junction. It never writes through one.
 
 To replace edits, review the printed command before running it. With
 `--force` or `-Force`, the installer backs up each edited regular file as
 `<name>.local-YYYYmmddHHMMSS` with a numeric suffix if needed. An edited
 symlink is replaced without a backup. The printed download command uses
-the installer from `main` and preserves the config ref, base URL and prefix.
+the installer from `main` and preserves the ref, base URL, prefix and client.
 
 The installer scripts return `0` on success, `1` on error, `2` for invalid
-arguments and `3` for a local edit. The PowerShell download example throws
-on failure and includes the installer's exit code in the error.
+arguments and `3` for a local edit or a linked client directory. The
+PowerShell download example throws on failure and includes the installer's
+exit code in the error.
 
 ### Restore or uninstall
 
@@ -121,9 +133,12 @@ Close PyMOL. Save any local edits, then move the two installed files out
 of the startup directory. To restore a backup, copy the desired
 `<name>.local-...` file back to its original name. Remove only the matching
 pair of record files under `pymolscripts/installed/` if you want to
-forget that installation. Keep any personal files in `~/Pymol-script-repo`.
-The hook's disposable cache files are `pymolscripts/colorbrewer.json` and
-`.pymol_script_repo_last_update` under `$XDG_CACHE_HOME` or `~/.cache`.
+forget that installation. To remove the skill, move the `pymol-figures`
+directories out of `~/.codex/skills/` and `~/.claude/skills/`. Their records
+are under `.codex/` and `.claude/` beside that pair. Keep any personal files
+in `~/Pymol-script-repo`. The hook's disposable cache files are
+`pymolscripts/colorbrewer.json` and `.pymol_script_repo_last_update` under
+`$XDG_CACHE_HOME` or `~/.cache`.
 
 ## Gallery
 
@@ -222,15 +237,32 @@ contact endpoints. After review, copy only the approved PNGs, including
 
 ## PyMOL figure skill
 
-Use [`$pymol-figures`](skills/pymol-figures/SKILL.md) in Codex to
-create or review structure figures with your existing `~/.pymolrc`. For example,
+Use the [`pymol-figures` skill](skills/pymol-figures/SKILL.md) in Codex or
+Claude Code to create or review structure figures with your existing
+`~/.pymolrc`. Invoke it as `$pymol-figures` in Codex or `/pymol-figures` in
+Claude Code. For example,
 
 > Use $pymol-figures to show both complexes at the same scale. Save the
 > PML, an interactive session, and two 600 dpi panels for a paper.
 
-To use the skill in another project, copy the
-[`pymol-figures` directory](skills/pymol-figures) into that project's
-`.agents/skills/`. The installers above manage only the PyMOL startup files.
+The [installers](#install-or-update) put the skill in your home directory,
+together with the startup files, when you name a client.
+
+| Linux and macOS | Windows | Installs |
+| --- | --- | --- |
+| `--client codex` | `-Client codex` | `~/.codex/skills/pymol-figures/` |
+| `--client claude` | `-Client claude` | `~/.claude/skills/pymol-figures/` |
+| `--client all` | `-Client all` | both |
+
+From a checkout, run `./install.sh --client all` or
+`pwsh -NoProfile -File .\install.ps1 -Client all`. In the download commands,
+replace `sh -s` with `sh -s -- --client all`, or add `-Client all` after
+`-File $f`. Rerun with the same client to update the skill. The selected ref
+must contain [`skills/pymol-figures/`](skills/pymol-figures/). Releases up to
+v0.2.0 do not, and the installer then stops without changing anything.
+
+On a host that uses the owner's dotfiles, `dotfiles sync pymol` installs and
+updates the startup files and the skill for both clients.
 
 ## Releases
 

@@ -1,17 +1,25 @@
 # Install the PyMOL startup files configs/.pymolrc and configs/.pymolrc.py as
 # DIR\.pymolrc and DIR\.pymolrc.py, where DIR is -Prefix or %USERPROFILE%
-# ($HOME on Linux and macOS). Native Windows counterpart of install.sh; runs on
-# PowerShell 7 (pwsh) and Windows PowerShell 5.1.
+# ($HOME on Linux and macOS). With -Client, also install the agent skill
+# skills/pymol-figures for that client:
+#   codex   DIR\.codex\skills\pymol-figures\SKILL.md and agents\openai.yaml
+#   claude  DIR\.claude\skills\pymol-figures\SKILL.md
+#   all     both
+# Without it, nothing is created or changed in DIR\.codex and DIR\.claude.
+# Native Windows counterpart of install.sh; runs on PowerShell 7 (pwsh) and
+# Windows PowerShell 5.1.
 #
-#   pwsh -NoProfile -File install.ps1 [-Prefix DIR] [-Force]
+#   pwsh -NoProfile -File install.ps1 [-Prefix DIR] [-Client codex|claude|all] [-Force]
 #
-# Source: the configs\ directory next to this script when the script is named
-# install.ps1, sits in a git checkout (.git next to it), configs\ holds both
-# files, and .git, configs\ and both files belong to the user running it (on
-# Windows: owned by that user, or by the owner that user's new files get) and
-# are not links; otherwise both are downloaded with Invoke-WebRequest from
+# Source: the configs\ directory next to this script (with -Client, skills\
+# too) when the script is named install.ps1, sits in a git checkout (.git next
+# to it) that holds every selected file, and .git, those files and the
+# directories that lead to them belong to the user running it (on Windows:
+# owned by that user, or by the owner that user's new files get) and are not
+# links; otherwise every file is downloaded with Invoke-WebRequest from
 #   $env:PYMOLSCRIPTS_BASE_URL (default https://raw.githubusercontent.com/FridrichMethod/PyMOLScripts)
 #   /$env:PYMOLSCRIPTS_REF (default main)/configs/<name>
+# or, for the skill, .../skills/pymol-figures/<name>.
 # A copy run from a shared directory such as C:\Temp or /tmp therefore never
 # installs a .git and configs\ that someone else put next to it, whatever its
 # name.
@@ -22,8 +30,8 @@
 # on Windows (LOCALAPPDATA, else the Local AppData known folder) and, like
 # install.sh, at ${XDG_STATE_HOME:-$HOME/.local/state}/pymolscripts/installed<DIR>/<name>
 # elsewhere, in a directory created private. Before writing anything it
-# classifies both files, treating CRLF and LF as equal because PyMOL's
-# File > Edit pymolrc saves these CRLF files with LF on Linux and macOS:
+# classifies every selected file, treating CRLF and LF as equal because
+# PyMOL's File > Edit pymolrc saves the CRLF configs with LF on Linux and macOS:
 #   - absent, or a dangling symlink: installed;
 #   - byte-identical to the new upstream: left alone, and only recorded;
 #   - otherwise equal to the new upstream or record, part of a recognized
@@ -36,26 +44,32 @@
 # runs; an edited symlink is replaced and its target left untouched.
 # Host-only settings belong in DIR\.pymolrc.local.pml, which PyMOL runs after
 # both files and this installer never touches.
+# A symlink or junction, or anything else that is not a directory, in place of
+# a directory between DIR and a skill file is never written through, not even
+# with -Force: nothing at all is written and the exit status is 3. Other files
+# in the skill directories are left alone.
 #
 # Changed files are written to a temporary directory inside DIR and renamed
 # into place, which replaces a symlink instead of writing through it; nothing
-# is renamed unless both files were fetched, and the records are written only
+# is renamed unless every file was fetched, and the records are written only
 # after the renames, so an interrupted run never makes the next one stop.
 #
 # Exit status: 0 success (including "already current"), 1 error, 2 usage
-# error, 3 stopped for a local edit (nothing was changed).
+# error, 3 stopped for a local edit or a link to a client directory (nothing
+# was changed).
 #
 # Arguments are parsed from $args rather than a param() block so that an
 # unknown or incomplete argument is a usage error (exit 2) instead of being
-# ignored or reported by the parameter binder. Only the form -Prefix DIR is
-# accepted: PowerShell itself splits -Name:value and -Name=C:\x tokens.
+# ignored or reported by the parameter binder. Only the forms -Prefix DIR and
+# -Client NAME are accepted: PowerShell itself splits -Name:value and
+# -Name=C:\x tokens.
 
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 $Prog = 'install.ps1'
-$Names = @('.pymolrc', '.pymolrc.py')
+$Configs = @('.pymolrc', '.pymolrc.py')
 $DefaultBaseUrl = 'https://raw.githubusercontent.com/FridrichMethod/PyMOLScripts'
 # A download also recognizes individual files from the pre-record installer.
 $LegacyRef = '41785ca151497dce4e613ef9e19f812102a7b564'
@@ -68,9 +82,10 @@ $Shell = if ($PSVersionTable.PSEdition -eq 'Desktop') { 'powershell' } else { 'p
 
 function Write-Usage {
     @(
-        'Usage: install.ps1 [-Prefix DIR] [-Force]'
+        'Usage: install.ps1 [-Prefix DIR] [-Client codex|claude|all] [-Force]'
         ''
-        "Install PyMOLScripts' .pymolrc and .pymolrc.py into DIR (default: $HomeShown)."
+        "Install PyMOLScripts' .pymolrc and .pymolrc.py into DIR (default: $HomeShown)"
+        'and, with -Client, the pymol-figures skill for Codex, Claude Code or both.'
         'Rerun the same command to update; files that are already current are left'
         'untouched. A copy of what was installed is kept under'
         "$StateShown. A file that differs from"
@@ -82,6 +97,9 @@ function Write-Usage {
         ''
         'Options:'
         "  -Prefix DIR  absolute directory to install into (default: $HomeShown)"
+        '  -Client codex|claude|all'
+        '               also install the pymol-figures skill in'
+        '               DIR\.codex\skills, DIR\.claude\skills or both'
         '  -Force       overwrite local edits, first copying each edited file to'
         '               DIR\<name>.local-yyyyMMddHHmmss'
         '  -Help        show this help and exit'
@@ -92,7 +110,7 @@ function Write-Usage {
         "                         (default: $DefaultBaseUrl)"
         ''
         'Exit status: 0 done or already current, 1 error, 2 usage error,'
-        '3 stopped for a local edit (nothing was changed).'
+        '3 stopped for a local edit or a linked client directory (nothing was changed).'
     ) | ForEach-Object { [Console]::Out.WriteLine($_) }
 }
 
@@ -170,6 +188,31 @@ function Test-DirectoryEntry([string]$Path) {
     return $null -ne $item -and [bool]($item.Attributes -band [IO.FileAttributes]::Directory)
 }
 
+# The first directory between $Dir and $Dir\$Name that is a link, dangling or
+# not, or no directory; $null when there is none. Nothing is written through
+# it, not even with -Force: what it leads to is kept somewhere else.
+function Get-Barrier([string]$Name) {
+    $path = $Dir
+    $parents = @([IO.Path]::GetDirectoryName($Name) -split '[\\/]' | Where-Object { $_ -ne '' })
+    foreach ($part in $parents) {
+        $path = [IO.Path]::Combine($path, $part)
+        if ((Test-Link $path) -or [IO.File]::Exists($path)) { return $path }
+    }
+    return $null
+}
+
+# The path in the repository, as a URL has it, of the file installed as
+# $Dir\$Name: a config, or a skill file without its client's directory.
+function Get-Source([string]$Name) {
+    if ($Configs -contains $Name) { return "configs/$Name" }
+    return ($Name -replace '^[^\\/]+[\\/]', '').Replace('\', '/')
+}
+
+# That path below $Root, a checkout or the download directory.
+function Get-SourceFile([string]$Root, [string]$Name) {
+    return [IO.Path]::Combine([string[]](@($Root) + (Get-Source $Name).Split('/')))
+}
+
 # The bytes of $Path, read through links; $null when it is absent or a
 # dangling link.
 function Read-Bytes([string]$Path) {
@@ -203,7 +246,8 @@ function Test-SameText([byte[]]$X, [byte[]]$Y) {
 # complete, unrecorded pairs of regular files. Each pair of SHA-256 hashes
 # below covers a single file saved with LF (first) or CRLF (second).
 function Test-HistoricalPair([hashtable]$Files) {
-    foreach ($file in $Files.Values) {
+    foreach ($name in $Configs) {
+        $file = $Files[$name]
         if ($file.Link -or $null -eq $file.Found -or $null -ne $file.Recorded) { return $false }
     }
     $sha = [Security.Cryptography.SHA256]::Create()
@@ -351,12 +395,14 @@ function Backup-Edit([string]$Path) {
 }
 
 # The command that reruns this installer with -Force. A download takes the
-# installer from main, as the README does, and only the configs from
+# installer from main, as the README does, and only what it installs from
 # PYMOLSCRIPTS_REF: the installer at an older ref has no -Force, or is none.
 function Get-OverrideCommand {
-    $prefixArg = if ($null -ne $Prefix) { ' -Prefix ' + (ConvertTo-Quoted $Dir) } else { '' }
+    $options = '-Force'
+    if ($null -ne $Prefix) { $options += ' -Prefix ' + (ConvertTo-Quoted $Dir) }
+    if ($null -ne $Client) { $options += " -Client $Client" }
     if ($null -eq $Stage) {
-        return "$Shell -NoProfile -ExecutionPolicy Bypass -File $(ConvertTo-Quoted $PSCommandPath) -Force$prefixArg"
+        return "$Shell -NoProfile -ExecutionPolicy Bypass -File $(ConvertTo-Quoted $PSCommandPath) $options"
     }
     # Keep the shell open on failure. Restore its environment even if the
     # download or installer fails, without swallowing the child's exit status.
@@ -368,17 +414,18 @@ function Get-OverrideCommand {
         "`$env:PYMOLSCRIPTS_REF = $(ConvertTo-Quoted $Ref); `$env:PYMOLSCRIPTS_BASE_URL = $(ConvertTo-Quoted $BaseUrl); " +
         "Invoke-WebRequest -UseBasicParsing -OutFile `$f $url; " +
         'if (!(Get-Item -LiteralPath $f).Length) { throw ''Empty installer'' }; ' +
-        "$Shell -NoProfile -ExecutionPolicy Bypass -File `$f -Force$prefixArg; " +
+        "$Shell -NoProfile -ExecutionPolicy Bypass -File `$f $options; " +
         'if ($LASTEXITCODE -ne 0) { throw "Installer exited with code $LASTEXITCODE" } ' +
         '} finally { $env:PYMOLSCRIPTS_REF = $r; $env:PYMOLSCRIPTS_BASE_URL = $u; [IO.File]::Delete($f) } }'
 }
 
-# At most 10 lines, so that a caller keeping the last 20 lines keeps it all.
+# At most 18 lines (10 without -Client), so that a caller keeping the last 20
+# lines keeps it all.
 function Write-Edits {
     $lines = @("${Prog}: stopped: a local edit would be overwritten; nothing was changed.")
-    foreach ($name in $Names) {
+    $editedNames = @($Names | Where-Object { $State[$_].Action -eq 'edited' })
+    foreach ($name in $editedNames) {
         $s = $State[$name]
-        if ($s.Action -ne 'edited') { continue }
         $dest = [IO.Path]::Combine($Dir, $name)
         $record = [IO.Path]::Combine($RecordDir, $name)
         if ($s.Link) {
@@ -393,14 +440,20 @@ function Write-Edits {
         } elseif ($null -ne $s.Recorded -and (Get-Command -Name diff -CommandType Application -ErrorAction Ignore)) {
             $lines += "    see the edit: diff -u $($q[0]) $($q[1])"
         } elseif ($null -ne $Stage) {
-            $lines += "    compare with: $BaseUrl/$Ref/configs/$name"
+            $lines += "    compare with: $BaseUrl/$Ref/$(Get-Source $name)"
         } else {
-            $lines += "    compare with: $([IO.Path]::Combine($Src, $name))"
+            $lines += "    compare with: $(Get-SourceFile $Src $name)"
         }
     }
-    $lines += 'To keep an edit, commit it to configs/ in PyMOLScripts (the next run then'
-    $lines += "finds it current), or move host-only settings to $([IO.Path]::Combine($Dir, '.pymolrc.local.pml')),"
-    $lines += 'which PyMOL runs after both files and this installer never touches.'
+    if (@($editedNames | Where-Object { $Configs -contains $_ })) {
+        $lines += 'To keep an edit, commit it to configs/ in PyMOLScripts (the next run then'
+        $lines += "finds it current), or move host-only settings to $([IO.Path]::Combine($Dir, '.pymolrc.local.pml')),"
+        $lines += 'which PyMOL runs after both files and this installer never touches.'
+    }
+    if (@($editedNames | Where-Object { $Configs -notcontains $_ })) {
+        $lines += 'To keep a skill edit, commit it to skills/pymol-figures/ in PyMOLScripts (the'
+        $lines += 'next run then finds it current), or move it to a skill with another name.'
+    }
     $lines += 'To overwrite instead, keeping each edited file as <name>.local-<time>:'
     $lines += '  ' + (Get-OverrideCommand)
     foreach ($line in $lines) { [Console]::Error.WriteLine($line) }
@@ -409,6 +462,7 @@ function Write-Edits {
 # --- arguments ---------------------------------------------------------------
 
 $Prefix = $null
+$Client = $null
 $Force = $false
 $i = 0
 while ($i -lt $args.Count) {
@@ -416,6 +470,15 @@ while ($i -lt $args.Count) {
     if ($arg -match '^(-|--)prefix$') {
         if ($i + 1 -ge $args.Count) { Exit-Usage '-Prefix needs a directory' }
         $Prefix = [string]$args[$i + 1]
+        $i += 2
+        continue
+    }
+    if ($arg -match '^(-|--)client$') {
+        if ($i + 1 -ge $args.Count) { Exit-Usage '-Client needs codex, claude or all' }
+        $Client = [string]$args[$i + 1]
+        if (@('codex', 'claude', 'all') -notcontains $Client) {
+            Exit-Usage "-Client needs codex, claude or all: '$Client'"
+        }
         $i += 2
         continue
     }
@@ -448,6 +511,19 @@ if ($null -ne $Prefix) {
 }
 $RecordDir = Get-RecordDir $Dir
 
+# The files to install, named relative to $Dir.
+$Names = $Configs
+$FilesShown = '.pymolrc and .pymolrc.py'
+if ($null -ne $Client) { $FilesShown = '.pymolrc, .pymolrc.py and the pymol-figures skill' }
+if (@('codex', 'all') -contains $Client) {
+    $skill = [IO.Path]::Combine('.codex', 'skills', 'pymol-figures')
+    $Names += [IO.Path]::Combine($skill, 'SKILL.md')
+    $Names += [IO.Path]::Combine($skill, 'agents', 'openai.yaml')
+}
+if (@('claude', 'all') -contains $Client) {
+    $Names += [IO.Path]::Combine('.claude', 'skills', 'pymol-figures', 'SKILL.md')
+}
+
 $Stage = $null   # download staging directory under the system temp directory
 $Work = $null    # temporary directory inside $Dir, created only when a file changes
 $Partial = $null # record being written
@@ -458,6 +534,12 @@ try {
             Exit-Error "$Dir exists and is not a directory"
         }
         foreach ($name in $Names) {
+            $barrier = Get-Barrier $name
+            if ($null -ne $barrier) {
+                [Console]::Error.WriteLine("${Prog}: stopped: $barrier is a symlink or not a directory; nothing was changed.")
+                [Console]::Error.WriteLine('Put a directory in its place and rerun, or leave that client out.')
+                exit 3
+            }
             $dest = [IO.Path]::Combine($Dir, $name)
             if (Test-DirectoryEntry $dest) {
                 Exit-Error "$dest is a directory or a link to one; remove it and rerun"
@@ -469,23 +551,29 @@ try {
         }
 
         # --- source ------------------------------------------------------------
-        # Run from a file named install.ps1 in a git checkout: install its configs.
+        # Run from a file named install.ps1 in a git checkout: install its files.
         $Src = $null
         if ($PSCommandPath -and [IO.Path]::GetFileName($PSCommandPath) -eq 'install.ps1') {
             $root = [IO.Path]::GetDirectoryName($PSCommandPath)
             $git = [IO.Path]::Combine($root, '.git')
-            $checkout = [IO.Path]::Combine($root, 'configs')
-            $checkoutFiles = @($Names | ForEach-Object { [IO.Path]::Combine($checkout, $_) })
-            if (([IO.Directory]::Exists($git) -or [IO.File]::Exists($git)) -and
-                [IO.File]::Exists($checkoutFiles[0]) -and [IO.File]::Exists($checkoutFiles[1])) {
+            $missing = @($Names | Where-Object { -not [IO.File]::Exists((Get-SourceFile $root $_)) })
+            if (([IO.Directory]::Exists($git) -or [IO.File]::Exists($git)) -and $missing.Count -eq 0) {
                 # In a shared directory such as C:\Temp or /tmp anyone can create
                 # .git and configs beside a copy of this script, so only the
                 # user's own are a checkout.
-                if ((Test-Mine $git) -and (Test-Mine $checkout) -and
-                    (Test-Mine $checkoutFiles[0]) -and (Test-Mine $checkoutFiles[1])) {
-                    $Src = $checkout
-                } else {
-                    [Console]::Error.WriteLine("${Prog}: note: ignoring ${checkout}: it, its files and .git must be yours and no symlinks; downloading instead")
+                $Src = $root
+                foreach ($name in $Names) {
+                    $mine = Test-Mine $git
+                    $path = $root
+                    foreach ($part in (Get-Source $name).Split('/')) {
+                        $path = [IO.Path]::Combine($path, $part)
+                        $mine = $mine -and (Test-Mine $path)
+                    }
+                    if ($mine) { continue }
+                    $ignored = [IO.Path]::Combine($root, (Get-Source $name).Split('/')[0])
+                    [Console]::Error.WriteLine("${Prog}: note: ignoring ${ignored}: it, its files and .git must be yours and no symlinks; downloading instead")
+                    $Src = $null
+                    break
                 }
             }
         }
@@ -509,7 +597,10 @@ try {
                 Exit-Error "cannot create a temporary directory in ${tmpRoot}: $(Get-Message $_)"
             }
             foreach ($name in $Names) {
-                Save-Download "$BaseUrl/$Ref/configs/$name" ([IO.Path]::Combine($Stage, $name))
+                $file = Get-SourceFile $Stage $name
+                if ([IO.File]::Exists($file)) { continue } # both clients get one SKILL.md
+                [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($file))
+                Save-Download "$BaseUrl/$Ref/$(Get-Source $name)" $file
             }
             $Src = $Stage
         }
@@ -524,7 +615,7 @@ try {
         foreach ($name in $Names) {
             $dest = [IO.Path]::Combine($Dir, $name)
             $record = [IO.Path]::Combine($RecordDir, $name)
-            $upstream = [IO.File]::ReadAllBytes([IO.Path]::Combine($Src, $name))
+            $upstream = [IO.File]::ReadAllBytes((Get-SourceFile $Src $name))
             $recorded = $null
             if ([IO.File]::Exists($record)) { $recorded = [IO.File]::ReadAllBytes($record) }
             $stale = ($null -eq $recorded) -or -not (Test-SameBytes $recorded $upstream)
@@ -538,8 +629,10 @@ try {
                 $action = 'update'
             } elseif ($null -ne $recorded) {
                 $action = if (Test-SameText $found $recorded) { 'update' } else { 'edited' }
-            } else {
+            } elseif ($Configs -contains $name) {
                 $action = 'unrecorded'
+            } else {
+                $action = 'edited' # only the configs were ever installed without a record
             }
             $State[$name] = @{
                 Action = $action; Found = $found; Link = $isLink; Stale = $stale
@@ -549,7 +642,7 @@ try {
             if ($stale) { $needed = $true }
         }
 
-        # Resolve unrecorded differences only after both files have been read.
+        # Resolve unrecorded differences only after every file has been read.
         if ($State.Values.Action -contains 'unrecorded') {
             $knownPair = Test-HistoricalPair $State
             foreach ($name in $Names) {
@@ -565,17 +658,20 @@ try {
             exit 3
         }
         if (-not $needed) {
-            Write-Status ".pymolrc and .pymolrc.py in $Dir are already current"
+            Write-Status "$FilesShown in $Dir are already current"
             exit 0
         }
 
         # --- write ---------------------------------------------------------------
-        # The record directory comes first, so that a broken state directory
+        # The record directories come first, so that a broken state directory
         # stops the run before anything in DIR changes.
-        try {
-            New-PrivateDirectory $RecordDir
-        } catch {
-            Exit-Error "cannot create ${RecordDir}: $(Get-Message $_)"
+        foreach ($name in $Names) {
+            $parent = [IO.Path]::GetDirectoryName([IO.Path]::Combine($RecordDir, $name))
+            try {
+                New-PrivateDirectory $parent
+            } catch {
+                Exit-Error "cannot create ${parent}: $(Get-Message $_)"
+            }
         }
 
         $wrote = $false
@@ -596,6 +692,19 @@ try {
             foreach ($name in $Names) {
                 if ($State[$name].Action -eq 'current') { continue }
                 $tmp = [IO.Path]::Combine($Work, $name)
+                if ($Configs -notcontains $name) {
+                    $barrier = Get-Barrier $name
+                    if ($null -ne $barrier) {
+                        Exit-Error "$barrier changed while installing; nothing was changed, rerun to check it again"
+                    }
+                    $parent = [IO.Path]::GetDirectoryName([IO.Path]::Combine($Dir, $name))
+                    try {
+                        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($tmp))
+                        [void][IO.Directory]::CreateDirectory($parent)
+                    } catch {
+                        Exit-Error "cannot create ${parent}: $(Get-Message $_)"
+                    }
+                }
                 try {
                     [IO.File]::WriteAllBytes($tmp, $State[$name].Upstream)
                 } catch {
@@ -606,6 +715,10 @@ try {
                 $s = $State[$name]
                 if ($s.Action -eq 'current') { continue }
                 $dest = [IO.Path]::Combine($Dir, $name)
+                $barrier = Get-Barrier $name
+                if ($null -ne $barrier) {
+                    Exit-Error "$barrier changed while installing; nothing more was changed, rerun to check it again"
+                }
                 $note = ''
                 if ($s.Action -eq 'install') {
                     $verb = 'installed'
@@ -662,7 +775,7 @@ try {
             }
         }
         if (-not $wrote) {
-            Write-Status ".pymolrc and .pymolrc.py in $Dir are already current"
+            Write-Status "$FilesShown in $Dir are already current"
         }
     } catch {
         Exit-Error (Get-Message $_)

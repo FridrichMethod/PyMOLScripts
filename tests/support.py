@@ -20,6 +20,14 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 NAMES = (".pymolrc", ".pymolrc.py")
+# What each --client value adds: files relative to DIR, as both installers name
+# them. openai.yaml is Codex metadata, so Claude Code does not get it.
+CODEX_SKILL = (
+    ".codex/skills/pymol-figures/SKILL.md",
+    ".codex/skills/pymol-figures/agents/openai.yaml",
+)
+CLAUDE_SKILL = (".claude/skills/pymol-figures/SKILL.md",)
+SKILLS = {"codex": CODEX_SKILL, "claude": CLAUDE_SKILL, "all": CODEX_SKILL + CLAUDE_SKILL}
 ON_WINDOWS = os.name == "nt"
 OLD_MTIME = 1_000_000_000  # 2001-09-09: no install run produces this mtime
 TEMP_PREFIX = "pymolscripts-install."
@@ -52,6 +60,17 @@ def configs(tag):
         ".pymolrc": f"set bg_rgb, {tag}\r\n".encode(),
         ".pymolrc.py": f"print('{tag}')\r\n".encode(),
     }
+
+
+def with_skill(tag, client="all"):
+    """configs(tag) and the skill files that `client` adds to them, with LF."""
+    skill = {name: f"{tag} {Path(name).name}\n".encode() for name in SKILLS[client]}
+    return {**configs(tag), **skill}
+
+
+def source_path(name):
+    """Where the repository keeps the file installed as DIR/name."""
+    return f"configs/{name}" if name in NAMES else name.split("/", 1)[1]
 
 
 def legacy_ref(script_name):
@@ -94,7 +113,7 @@ class ConfigServer:
 
     def publish(self, ref, files):
         for name, body in files.items():
-            self.files[f"/base/{ref}/configs/{name}"] = body
+            self.files[f"/base/{ref}/{source_path(name)}"] = body
 
     def publish_script(self, ref, script_name):
         self.files[f"/base/{ref}/{script_name}"] = (REPO / script_name).read_bytes()
@@ -115,6 +134,7 @@ class InstallerBase:
     prefix_flag = ""
     help_flag = ""
     force_flag = ""
+    client_flag = ""
     usage_cases = ()
     # The name dotfiles' old payload hook gave a downloaded copy in $TMPDIR.
     temp_copy_name = ""
@@ -160,14 +180,16 @@ class InstallerBase:
         self.env = env
 
     def checkout(self, files, name="checkout", git=True):
-        """A fake clone: the installer next to configs/ holding `files`."""
+        """A fake clone: the installer next to the sources of `files`."""
         top = self.root / name
         (top / "configs").mkdir(parents=True)
         if git:
             (top / ".git").mkdir()
         shutil.copy2(REPO / self.script_name, top / self.script_name)
         for fname, body in files.items():
-            (top / "configs" / fname).write_bytes(body)
+            source = top / source_path(fname)
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_bytes(body)
         return top / self.script_name
 
     def lone(self):
@@ -181,6 +203,7 @@ class InstallerBase:
         """Put `files` into `directory` without running an installer."""
         directory.mkdir(parents=True, exist_ok=True)
         for name, body in files.items():
+            (directory / name).parent.mkdir(parents=True, exist_ok=True)
             (directory / name).write_bytes(body)
 
     def run_installer(self, script, *args, env=None, **kwargs):
@@ -260,8 +283,8 @@ class InstallerBase:
             self.assertTrue(path.is_file(), f"no record at {path}")
             self.assertEqual(path.read_bytes(), body, f"{path} records the wrong content")
         record_dir = self.record_path(directory, NAMES[0]).parent
-        names = sorted(p.name for p in record_dir.iterdir())
-        self.assertTrue(set(names) <= set(NAMES), f"unexpected entries in {record_dir}: {names}")
+        names = self.files_in(record_dir)
+        self.assertTrue(names <= {*NAMES, *files}, f"unexpected entries in {record_dir}: {names}")
 
     # --- assertions ---------------------------------------------------------
 
@@ -285,6 +308,22 @@ class InstallerBase:
         if directory is not None and directory.exists():
             names = sorted(p.name for p in directory.iterdir())
             self.assertTrue(set(names) <= set(NAMES), f"unexpected entries in {directory}: {names}")
+
+    @staticmethod
+    def files_in(directory):
+        """Every entry but a real directory below `directory`, relative to it."""
+        return {
+            p.relative_to(directory).as_posix()
+            for p in directory.rglob("*") if p.is_symlink() or not p.is_dir()
+        }
+
+    def assert_holds(self, directory, files):
+        """`directory` holds exactly `files`, each recorded, and nothing else."""
+        self.assert_installed(directory, files)
+        self.assertEqual(self.files_in(directory), set(files))
+        self.assertEqual(list(directory.glob(".pymolscripts-install*")), [])
+        self.assert_recorded(directory, files)
+        self.assert_no_temp_left()
 
     @staticmethod
     def snapshot(directory):
@@ -331,6 +370,7 @@ class ShRunner:
     prefix_flag = "--prefix"
     help_flag = "--help"
     force_flag = "--force"
+    client_flag = "--client"
     temp_copy_name = "dotfiles-payload.AbC123"
     usage_cases = (
         ["--prefix"],
@@ -339,6 +379,12 @@ class ShRunner:
         ["--prefix", "relative"],
         ["--bogus"],
         ["--force=yes"],
+        ["--client"],
+        ["--client", ""],
+        ["--client", "bogus"],
+        ["--client="],
+        ["--client=bogus"],
+        ["--client", "all", "extra"],
         ["extra"],
         ["--", "extra"],
     )
@@ -352,12 +398,16 @@ class PowerShellRunner:
     prefix_flag = "-Prefix"
     help_flag = "-Help"
     force_flag = "-Force"
+    client_flag = "-Client"
     # pwsh -File needs the .ps1 extension; this is the README one-liner's name.
     temp_copy_name = "PyMOLScripts-install-1234.ps1"
     usage_cases = (
         ["-Prefix"],
         ["-Prefix", "relative"],
         ["-Bogus"],
+        ["-Client"],
+        ["-Client", "bogus"],
+        ["-Client", "all", "extra"],
         ["extra"],
     )
     exe = ""
