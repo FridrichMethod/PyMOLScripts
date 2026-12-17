@@ -893,7 +893,7 @@ class ShLocalEditTests(ShRunner, LocalEditContract, unittest.TestCase):
         env = dict(self.env, PATH=self.wrapped_path(body, tool))
 
         def default_signals():  # a shell cannot trap what was ignored when it started
-            for name in ("HUP", "INT", "TERM"):
+            for name in ("HUP", "INT", "QUIT", "TERM"):
                 signal.signal(getattr(signal, f"SIG{name}"), signal.SIG_DFL)
 
         return self.run_installer(
@@ -924,7 +924,7 @@ class ShLocalEditTests(ShRunner, LocalEditContract, unittest.TestCase):
         self.assert_stopped_part_way(NAMES, [])
 
     def test_signal_while_staging_replaces_nothing_and_leaves_nothing(self):
-        for name in ("HUP", "INT", "TERM"):
+        for name in ("HUP", "INT", "QUIT", "TERM"):
             with self.subTest(signal=name):
                 result = self.run_while(
                     f"case $last in */next/skills/*/openai.yaml) kill -s {name} 0 ;; esac", "cat"
@@ -935,11 +935,39 @@ class ShLocalEditTests(ShRunner, LocalEditContract, unittest.TestCase):
 
     def test_signal_while_replacing_does_not_separate_a_file_from_its_record(self):
         result = self.run_while(
-            "[ -e \"$done\" ] || { : >\"$done\"; kill -s TERM 0; kill -s INT 0; }", "mv"
+            "[ -e \"$done\" ] || { : >\"$done\"; kill -s TERM 0; kill -s INT 0; kill -s QUIT 0; }", "mv"
         )
         self.assertEqual(result.returncode, 0, self.describe(result))
         self.assertTrue((self.root / "wrapped.done").exists())
         self.assert_holds(self.prefix, with_skill("v2"))
+
+    def test_paths_in_exported_variables_are_never_cleaned_up(self):
+        # The caller may export a name that the script uses for a temporary
+        # path, and not every run gets to set all of them.
+        kept = []
+        env = dict(self.env)
+        for slot in ("", "rc_", "py_", "cx_", "cy_", "cl_"):
+            for variable in ("work", "partial", "stage"):
+                directory = self.root / "theirs" / (slot + variable)
+                kept.append(directory / "file")
+                self.seed(directory, {"file": b"theirs\n"})
+                env[slot + variable] = str(directory if variable != "partial" else kept[-1])
+        self.server.publish("testref", configs("v1"))
+        script = self.checkout(with_skill("v1"))
+        for case, code, args in (
+            ("install", 0, (script,)),
+            ("current", 0, (script,)),
+            ("codex", 0, (script, "--client", "codex")),
+            ("claude", 0, (script, "--client", "claude")),
+            ("failed download", 1, (self.lone(), "--client", "all")),
+            ("edit", 3, (script,)),
+        ):
+            with self.subTest(case):
+                if case == "edit":
+                    self.seed(self.prefix, {".pymolrc": b"mine\n"})
+                result = self.run_installer(*args, "--prefix", str(self.prefix), env=env)
+                self.assertEqual(result.returncode, code, self.describe(result))
+                self.assertEqual([path for path in kept if not path.exists()], [])
 
     def test_reader_that_stops_reading_does_not_stop_the_update(self):
         self.install(self.checkout(with_skill("v1"), "v1"), *self.client_args())

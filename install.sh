@@ -53,11 +53,10 @@
 # own. Nothing is renamed until every file was fetched and every new file,
 # record and backup is written, so a directory that cannot be written to stops
 # the run with nothing replaced. Each file's record is then renamed into place
-# right after the file, with HUP, INT, TERM and PIPE ignored, so a run that
-# stops part way leaves a record that matches each file. Only a kill -9 or a
-# crash between a file's rename and its record's can separate the two: the
-# next run repairs that while upstream is unchanged, and otherwise reports
-# that file as edited.
+# right after the file, with HUP, INT, QUIT, TERM and PIPE ignored, so a run
+# that stops part way leaves a record that matches each file. Only after a
+# kill -9 or a crash part way can a later run report a file as edited that
+# nobody edited.
 #
 # Exit status: 0 success (including "already current"), 1 error, 2 usage
 # error, 3 stopped for a local edit or a link to a client directory (nothing
@@ -335,6 +334,12 @@ mine() {
 work=    # a changed file's staging directory, beside the file
 stage=   # download staging directory under $TMPDIR, set in download mode
 partial= # a file's new record, beside the old one
+# Each file's own work and partial, see store. They start out empty because
+# the caller may have exported a variable of the same name, and cleanup
+# removes what these name.
+for slot in rc_ py_ cx_ cy_ cl_; do
+    eval "${slot}work= ${slot}partial="
+done
 # shellcheck disable=SC2317,SC2329 # invoked by the EXIT trap
 cleanup() {
     [ -z "$stage" ] || rm -rf "$stage"
@@ -345,7 +350,7 @@ cleanup() {
     done
 }
 trap cleanup EXIT
-trap 'exit 1' HUP INT TERM
+trap 'exit 1' HUP INT QUIT TERM
 
 # fetch URL FILE: download URL into FILE, or exit.
 fetch() {
@@ -750,7 +755,7 @@ replace() {
 # Each record right after its file, and only then the message: a file without
 # its record would look edited to a later run. From here on a signal, or a
 # reader of the messages that is gone, no longer stops the run.
-trap '' HUP INT TERM PIPE
+trap '' HUP INT QUIT TERM PIPE
 wrote=0
 for name in "$@"; do
     load "$name"

@@ -56,9 +56,8 @@
 # record and backup is written, so a directory that cannot be written to stops
 # the run with nothing replaced. Each file's record is then renamed into place
 # right after the file, so a run that stops part way leaves a record that
-# matches each file. Only a run stopped (Ctrl+C, a kill or a crash) between a
-# file's rename and its record's can separate the two: the next run repairs
-# that while upstream is unchanged, and otherwise reports that file as edited.
+# matches each file. Only after Ctrl+C, a kill or a crash part way can a later
+# run report a file as edited that nobody edited.
 # PowerShell cleans up after Ctrl+C but not after a kill, which can leave a
 # .pymolscripts-install.* directory behind.
 #
