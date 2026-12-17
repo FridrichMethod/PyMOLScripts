@@ -222,14 +222,14 @@ contact endpoints. After review, copy only the approved PNGs, including
 
 ## PyMOL figure skill
 
-Use [`$pymol-figures`](.agents/skills/pymol-figures/SKILL.md) in Codex to
+Use [`$pymol-figures`](skills/pymol-figures/SKILL.md) in Codex to
 create or review structure figures with your existing `~/.pymolrc`. For example,
 
 > Use $pymol-figures to show both complexes at the same scale. Save the
 > PML, an interactive session, and two 600 dpi panels for a paper.
 
 To use the skill in another project, copy the
-[`pymol-figures` directory](.agents/skills/pymol-figures) into that project's
+[`pymol-figures` directory](skills/pymol-figures) into that project's
 `.agents/skills/`. The installers above manage only the PyMOL startup files.
 
 ## Releases
