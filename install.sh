@@ -251,7 +251,8 @@ blocked() {
         barrier=$barrier/${p_rest%%/*}
         p_rest=${p_rest#*/}
         [ ! -L "$barrier" ] || return 0
-        [ -d "$barrier" ] || [ ! -e "$barrier" ] || return 0
+        # In this order: another run may create the directory meanwhile.
+        [ ! -e "$barrier" ] || [ -d "$barrier" ] || return 0
     done
     return 1
 }
