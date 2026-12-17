@@ -98,7 +98,9 @@ The installer keeps a record of each installed file under
 or `%LOCALAPPDATA%\pymolscripts\` on Windows. An update checks every file
 before writing, ignores CRLF versus LF for edit detection, leaves identical
 files alone and restores missing files. It replaces changed files one at a
-time by rename. Replacing a symlink leaves its target untouched.
+time by rename, once every new file is written beside the old one, so a
+directory it cannot write to stops it with nothing replaced. Replacing a
+symlink leaves its target untouched.
 
 If you copied both files from v0.1.0 or v0.1.1, rerun the current installer.
 It recognizes an intact pair of regular files without records. The shell

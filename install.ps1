@@ -49,10 +49,18 @@
 # with -Force: nothing at all is written and the exit status is 3. Other files
 # in the skill directories are left alone.
 #
-# Changed files are written to a temporary directory inside DIR and renamed
-# into place, which replaces a symlink instead of writing through it; nothing
-# is renamed unless every file was fetched, and the records are written only
-# after the renames, so an interrupted run never makes the next one stop.
+# Each changed file is written to a temporary directory in the directory it
+# belongs in and renamed into place, which replaces a symlink instead of
+# writing through it, also where DIR\.codex or DIR\.claude is a mount of its
+# own. Nothing is renamed until every file was fetched and every new file,
+# record and backup is written, so a directory that cannot be written to stops
+# the run with nothing replaced. Each file's record is then renamed into place
+# right after the file, so a run that stops part way leaves a record that
+# matches each file. Only a run stopped (Ctrl+C, a kill or a crash) between a
+# file's rename and its record's can separate the two: the next run repairs
+# that while upstream is unchanged, and otherwise reports that file as edited.
+# PowerShell cleans up after Ctrl+C but not after a kill, which can leave a
+# .pymolscripts-install.* directory behind.
 #
 # Exit status: 0 success (including "already current"), 1 error, 2 usage
 # error, 3 stopped for a local edit or a link to a client directory (nothing
@@ -524,9 +532,8 @@ if (@('claude', 'all') -contains $Client) {
     $Names += [IO.Path]::Combine('.claude', 'skills', 'pymol-figures', 'SKILL.md')
 }
 
-$Stage = $null   # download staging directory under the system temp directory
-$Work = $null    # temporary directory inside $Dir, created only when a file changes
-$Partial = $null # record being written
+$Stage = $null # download staging directory under the system temp directory
+$State = @{}   # what is known and staged for each of $Names
 try {
     try {
         # --- preflight: refuse what a rename cannot replace ------------------
@@ -607,10 +614,8 @@ try {
 
         # --- classify ------------------------------------------------------------
         # The record is read before the file: every run renames a file before
-        # it writes its record, so a concurrent run can never pair an old file
-        # with a newer record and make it look edited.
-        $State = @{}
-        $writes = $false # files to write
+        # its record, so a concurrent run can never pair an old file with a
+        # newer record and make it look edited.
         $needed = $false # files or records to write
         foreach ($name in $Names) {
             $dest = [IO.Path]::Combine($Dir, $name)
@@ -637,9 +642,11 @@ try {
             $State[$name] = @{
                 Action = $action; Found = $found; Link = $isLink; Stale = $stale
                 Upstream = $upstream; Recorded = $recorded
+                Work = $null    # its staging directory, beside the file
+                Partial = $null # its new record, beside the old one
+                Backup = $null  # what an edited file was kept as
             }
-            if ($action -ne 'current') { $writes = $true; $needed = $true }
-            if ($stale) { $needed = $true }
+            if ($action -ne 'current' -or $stale) { $needed = $true }
         }
 
         # Resolve unrecorded differences only after every file has been read.
@@ -674,67 +681,70 @@ try {
             }
         }
 
-        $wrote = $false
-        if ($writes) {
-            if (-not [IO.Directory]::Exists($Dir)) {
-                try {
-                    [void][IO.Directory]::CreateDirectory($Dir)
-                } catch {
-                    Exit-Error "cannot create ${Dir}: $(Get-Message $_)"
+        # Stage every new file and record beside the one it replaces.
+        foreach ($name in $Names) {
+            $s = $State[$name]
+            if ($s.Action -ne 'current') {
+                $barrier = Get-Barrier $name
+                if ($null -ne $barrier) {
+                    Exit-Error "$barrier changed while installing; nothing was changed, rerun to check it again"
                 }
-            }
-            try {
-                $Work = [IO.Path]::Combine($Dir, '.pymolscripts-install.' + [IO.Path]::GetRandomFileName())
-                [void][IO.Directory]::CreateDirectory($Work)
-            } catch {
-                Exit-Error "cannot create a temporary directory in ${Dir}: $(Get-Message $_)"
-            }
-            foreach ($name in $Names) {
-                if ($State[$name].Action -eq 'current') { continue }
-                $tmp = [IO.Path]::Combine($Work, $name)
-                if ($Configs -notcontains $name) {
-                    $barrier = Get-Barrier $name
-                    if ($null -ne $barrier) {
-                        Exit-Error "$barrier changed while installing; nothing was changed, rerun to check it again"
-                    }
-                    $parent = [IO.Path]::GetDirectoryName([IO.Path]::Combine($Dir, $name))
+                $parent = [IO.Path]::GetDirectoryName([IO.Path]::Combine($Dir, $name))
+                if (-not [IO.Directory]::Exists($parent)) {
                     try {
-                        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($tmp))
                         [void][IO.Directory]::CreateDirectory($parent)
                     } catch {
                         Exit-Error "cannot create ${parent}: $(Get-Message $_)"
                     }
                 }
                 try {
-                    [IO.File]::WriteAllBytes($tmp, $State[$name].Upstream)
+                    $s.Work = [IO.Path]::Combine($parent, '.pymolscripts-install.' + [IO.Path]::GetRandomFileName())
+                    New-PrivateDirectory $s.Work
+                } catch {
+                    Exit-Error "cannot create a temporary directory in ${parent}: $(Get-Message $_)"
+                }
+                $tmp = [IO.Path]::Combine($s.Work, [IO.Path]::GetFileName($name) + '.new')
+                try {
+                    [IO.File]::WriteAllBytes($tmp, $s.Upstream)
                 } catch {
                     Exit-Error "cannot write ${tmp}: $(Get-Message $_)"
                 }
             }
-            foreach ($name in $Names) {
-                $s = $State[$name]
-                if ($s.Action -eq 'current') { continue }
-                $dest = [IO.Path]::Combine($Dir, $name)
+            if ($s.Stale) {
+                $parent = [IO.Path]::GetDirectoryName([IO.Path]::Combine($RecordDir, $name))
+                try {
+                    $s.Partial = [IO.Path]::Combine($parent, '.record.' + [IO.Path]::GetRandomFileName())
+                    [IO.File]::WriteAllBytes($s.Partial, $s.Upstream)
+                } catch {
+                    Exit-Error "cannot write a record in ${parent}: $(Get-Message $_); nothing was changed"
+                }
+            }
+        }
+
+        # Every backup before the first rename, so that a backup that fails
+        # stops the run with nothing replaced.
+        foreach ($name in $Names) {
+            $s = $State[$name]
+            if ($s.Action -ne 'edited' -or $s.Link) { continue }
+            $dest = [IO.Path]::Combine($Dir, $name)
+            try {
+                $s.Backup = Backup-Edit $dest
+            } catch {
+                Exit-Error "cannot copy $dest to a backup: $(Get-Message $_)"
+            }
+        }
+
+        # Each record right after its file, and only then the message: a file
+        # without its record would look edited to a later run.
+        $wrote = $false
+        foreach ($name in $Names) {
+            $s = $State[$name]
+            $dest = [IO.Path]::Combine($Dir, $name)
+            $replace = $s.Action -ne 'current'
+            if ($replace) {
                 $barrier = Get-Barrier $name
                 if ($null -ne $barrier) {
                     Exit-Error "$barrier changed while installing; nothing more was changed, rerun to check it again"
-                }
-                $note = ''
-                if ($s.Action -eq 'install') {
-                    $verb = 'installed'
-                } elseif ($s.Link) {
-                    $verb = 'updated'
-                    $note = ' (replaced a symlink; its target is untouched)'
-                } elseif ($s.Action -eq 'edited') {
-                    try {
-                        $backup = Backup-Edit $dest
-                    } catch {
-                        Exit-Error "cannot copy $dest to a backup: $(Get-Message $_)"
-                    }
-                    $verb = 'updated'
-                    $note = " (kept the edited file as $backup)"
-                } else {
-                    $verb = 'updated'
                 }
                 # Narrow the window for an edit made since the file was read.
                 $now = Read-Bytes $dest
@@ -742,37 +752,39 @@ try {
                     ($null -ne $now) -and (Test-SameBytes $now $s.Found)
                 }
                 if (-not $unchanged) {
-                    if (($null -ne $now) -and (Test-SameBytes $now $s.Upstream)) {
-                        continue # another run installed it meanwhile
+                    if (($null -eq $now) -or -not (Test-SameBytes $now $s.Upstream)) {
+                        Exit-Error "$dest changed while installing; nothing more was changed, rerun to check it again"
                     }
-                    Exit-Error "$dest changed while installing; nothing more was changed, rerun to check it again"
+                    $replace = $false # another run installed it meanwhile
                 }
+            }
+            if ($replace) {
                 if (Test-DirectoryEntry $dest) {
                     Exit-Error "$dest is a directory or a link to one; remove it and rerun"
                 }
                 try {
-                    Move-Replace ([IO.Path]::Combine($Work, $name)) $dest
+                    Move-Replace ([IO.Path]::Combine($s.Work, [IO.Path]::GetFileName($name) + '.new')) $dest
                 } catch {
                     Exit-Error "cannot rename into ${dest}: $(Get-Message $_)"
                 }
-                Write-Status "$verb $dest$note"
-                $wrote = $true
             }
-        }
-
-        # Records last: a run that stops before here leaves files the next run
-        # finds current, never a record newer than the file it describes.
-        foreach ($name in $Names) {
-            if (-not $State[$name].Stale) { continue }
-            $record = [IO.Path]::Combine($RecordDir, $name)
-            try {
-                $Partial = [IO.Path]::Combine($RecordDir, '.record.' + [IO.Path]::GetRandomFileName())
-                [IO.File]::WriteAllBytes($Partial, $State[$name].Upstream)
-                Move-Replace $Partial $record
-                $Partial = $null
-            } catch {
-                Exit-Error "cannot write the record ${record}: $(Get-Message $_); the next run writes it"
+            if ($s.Stale) {
+                $record = [IO.Path]::Combine($RecordDir, $name)
+                try {
+                    Move-Replace $s.Partial $record
+                } catch {
+                    Exit-Error "cannot write the record ${record}: $(Get-Message $_)"
+                }
             }
+            if (-not $replace) { continue }
+            $verb = if ($s.Action -eq 'install') { 'installed' } else { 'updated' }
+            $note = if ($s.Action -eq 'install') { '' } elseif ($s.Link) {
+                ' (replaced a symlink; its target is untouched)'
+            } elseif ($s.Action -eq 'edited') {
+                " (kept the edited file as $($s.Backup))"
+            } else { '' }
+            Write-Status "$verb $dest$note"
+            $wrote = $true
         }
         if (-not $wrote) {
             Write-Status "$FilesShown in $Dir are already current"
@@ -781,7 +793,7 @@ try {
         Exit-Error (Get-Message $_)
     }
 } finally {
-    foreach ($tmpDir in @($Work, $Stage)) {
+    foreach ($tmpDir in @($State.Values | ForEach-Object { $_.Work }) + $Stage) {
         if ($tmpDir -and [IO.Directory]::Exists($tmpDir)) {
             try {
                 [IO.Directory]::Delete($tmpDir, $true)
@@ -790,8 +802,10 @@ try {
             }
         }
     }
-    if ($Partial -and [IO.File]::Exists($Partial)) {
-        try { [IO.File]::Delete($Partial) } catch { }
+    foreach ($s in $State.Values) {
+        if ($s.Partial -and [IO.File]::Exists($s.Partial)) {
+            try { [IO.File]::Delete($s.Partial) } catch { }
+        }
     }
 }
 exit 0

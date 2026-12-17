@@ -47,10 +47,17 @@
 # --force: nothing at all is written and the exit status is 3. Other files in
 # the skill directories are left alone.
 #
-# Changed files are written to a temporary directory inside DIR and renamed
-# into place, which replaces a symlink instead of writing through it; nothing
-# is renamed unless every file was fetched, and the records are written only
-# after the renames, so an interrupted run never makes the next one stop.
+# Each changed file is written to a temporary directory in the directory it
+# belongs in and renamed into place, which replaces a symlink instead of
+# writing through it, also where DIR/.codex or DIR/.claude is a mount of its
+# own. Nothing is renamed until every file was fetched and every new file,
+# record and backup is written, so a directory that cannot be written to stops
+# the run with nothing replaced. Each file's record is then renamed into place
+# right after the file, with HUP, INT, TERM and PIPE ignored, so a run that
+# stops part way leaves a record that matches each file. Only a kill -9 or a
+# crash between a file's rename and its record's can separate the two: the
+# next run repairs that while upstream is unchanged, and otherwise reports
+# that file as edited.
 #
 # Exit status: 0 success (including "already current"), 1 error, 2 usage
 # error, 3 stopped for a local edit or a link to a client directory (nothing
@@ -325,14 +332,17 @@ mine() {
 
 # --- source ----------------------------------------------------------------
 
-work=    # temporary directory inside $dir, created only when a file changes
+work=    # a changed file's staging directory, beside the file
 stage=   # download staging directory under $TMPDIR, set in download mode
-partial= # record being written
+partial= # a file's new record, beside the old one
 # shellcheck disable=SC2317,SC2329 # invoked by the EXIT trap
 cleanup() {
-    [ -z "$work" ] || rm -rf "$work"
     [ -z "$stage" ] || rm -rf "$stage"
-    [ -z "$partial" ] || rm -f "$partial"
+    for slot in '' rc_ py_ cx_ cy_ cl_; do # the file being staged, then every stored one
+        eval "x_work=\${${slot}work:-} x_partial=\${${slot}partial:-}"
+        [ -z "$x_work" ] || rm -rf "$x_work"
+        [ -z "$x_partial" ] || rm -f "$x_partial"
+    done
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
@@ -453,24 +463,25 @@ known_pair() {
 }
 
 # classify NAME: decide what to do with DIR/NAME. Sets `action` (install,
-# current, update or edited), `found` (the bytes there, as a dump), `link`
-# (1 for a symlink) and `stale` (1 when the record must be (re)written).
-# The record is read before the file: every run renames a file before it
-# writes its record, so a concurrent run can never pair an old file with a
-# newer record and make it look edited.
+# current, update or edited), `found` (the bytes there, as a dump), `upstream`
+# (the source's bytes, likewise), `link` (1 for a symlink) and `stale` (1 when
+# the record must be (re)written).
+# The record is read before the file: every run renames a file before its
+# record, so a concurrent run can never pair an old file with a newer record
+# and make it look edited.
 classify() {
     c_dest=$dir/$1
     c_record=$record_dir/$1
     source_of "$1"
     read_bytes "$src/$from"
-    c_upstream=$bytes
+    upstream=$bytes
     c_has_record=0
     stale=1
     if [ -f "$c_record" ]; then
         read_bytes "$c_record"
         c_has_record=1
         c_recorded=$bytes
-        [ "$c_recorded" != "$c_upstream" ] || stale=0
+        [ "$c_recorded" != "$upstream" ] || stale=0
     fi
     found=
     link=0
@@ -482,9 +493,9 @@ classify() {
     read_bytes "$c_dest"
     found=$bytes
     action=current
-    [ "$found" != "$c_upstream" ] || return 0
+    [ "$found" != "$upstream" ] || return 0
     action=update
-    same_text "$found" "$c_upstream" && return 0
+    same_text "$found" "$upstream" && return 0
     if [ "$c_has_record" = 1 ]; then
         same_text "$found" "$c_recorded" && return 0
     elif [ "$from" != "configs/$1" ]; then
@@ -500,37 +511,39 @@ classify() {
     action=edited
 }
 
-# store NAME / load NAME: keep classify's results for NAME, and `kept`, the
-# backup of an edited file, and get them back.
-store() {
+# store NAME / load NAME: keep classify's results for NAME, with `kept`, the
+# backup of an edited file, `work` and `partial`, and get them back.
+slot_of() {
     case $1 in
-        .pymolrc) rc_action=$action rc_found=$found rc_link=$link rc_stale=$stale rc_kept=$kept ;;
-        .pymolrc.py) py_action=$action py_found=$found py_link=$link py_stale=$stale py_kept=$kept ;;
-        .codex/*.md) cx_action=$action cx_found=$found cx_link=$link cx_stale=$stale cx_kept=$kept ;;
-        .codex/*) cy_action=$action cy_found=$found cy_link=$link cy_stale=$stale cy_kept=$kept ;;
-        *) cl_action=$action cl_found=$found cl_link=$link cl_stale=$stale cl_kept=$kept ;;
+        .pymolrc) slot=rc_ ;;
+        .pymolrc.py) slot=py_ ;;
+        .codex/*.md) slot=cx_ ;;
+        .codex/*) slot=cy_ ;;
+        *) slot=cl_ ;;
     esac
 }
+store() {
+    slot_of "$1"
+    for field in action found upstream link stale kept work partial; do
+        eval "$slot$field=\$$field"
+    done
+}
 load() {
-    case $1 in
-        .pymolrc) action=$rc_action found=$rc_found link=$rc_link stale=$rc_stale kept=$rc_kept ;;
-        .pymolrc.py) action=$py_action found=$py_found link=$py_link stale=$py_stale kept=$py_kept ;;
-        .codex/*.md) action=$cx_action found=$cx_found link=$cx_link stale=$cx_stale kept=$cx_kept ;;
-        .codex/*) action=$cy_action found=$cy_found link=$cy_link stale=$cy_stale kept=$cy_kept ;;
-        *) action=$cl_action found=$cl_found link=$cl_link stale=$cl_stale kept=$cl_kept ;;
-    esac
+    slot_of "$1"
+    for field in action found upstream link stale kept work partial; do
+        eval "$field=\$$slot$field"
+    done
 }
 
 edited=0
-writes=0 # files to write
 needed=0 # files or records to write
 for name in "$@"; do
     classify "$name"
     kept=
     store "$name"
     case $action in
-        edited) edited=1 writes=1 needed=1 ;;
-        install | update) writes=1 needed=1 ;;
+        edited) edited=1 needed=1 ;;
+        install | update) needed=1 ;;
     esac
     [ "$stale" = 0 ] || needed=1
 done
@@ -627,14 +640,14 @@ done
 # backup NAME: keep the edited DIR/NAME as a free DIR/NAME.local-<time>, and
 # set b_path to that name. Another user who can write to DIR could plant a
 # link at the name once it was found free, which a copy would follow; so the
-# copy is made in the private work directory, inside DIR and so on its file
-# system as the staged files are, and then hard-linked to the name: link(2)
-# neither follows nor replaces an entry that took the name meanwhile.
+# copy is made in the private work directory, beside the file and so on its
+# file system, and then hard-linked to the name: link(2) neither follows nor
+# replaces an entry that took the name meanwhile.
 backup() {
     for tool in cp date ln; do
         command -v "$tool" >/dev/null 2>&1 || die "$tool not found; it is needed for --force"
     done
-    b_copy=$work/$1.local
+    b_copy=$work/${1##*/}.local
     err=$(cp -p "$dir/$1" "$b_copy" 2>&1) || die "cannot copy $dir/$1 to $b_copy: $err"
     b_base=$dir/$1.local-$(date +%Y%m%d%H%M%S) || die "date failed"
     b_path=$b_base
@@ -646,7 +659,7 @@ backup() {
                 # linked the copy inside it.
                 [ -L "$b_path" ] || [ ! -f "$b_path" ] || return 0
             elif [ ! -e "$b_path" ] && [ ! -L "$b_path" ]; then
-                die "cannot keep $dir/$1 as $b_path: $err; --force needs hard links in $dir_shown to keep edited files, so nothing was replaced"
+                die "cannot keep $dir/$1 as $b_path: $err; --force needs hard links in ${work%/*} to keep edited files, so nothing was replaced"
             fi
         fi
         b_n=$((b_n + 1))
@@ -666,77 +679,91 @@ unchanged() {
     fi
 }
 
-wrote=0
-if [ "$writes" = 1 ]; then
-    if [ ! -d "$dir_shown" ]; then
-        err=$(mkdir -p "$dir_shown" 2>&1) || die "cannot create $dir_shown: $err"
-    fi
-    work=$(mktemp -d "$dir/.pymolscripts-install.XXXXXX" 2>/dev/null) ||
-        die "cannot create a temporary directory in $dir_shown"
-    for name in "$@"; do
-        load "$name"
-        [ "$action" != current ] || continue
-        source_of "$name"
-        if [ "$from" != "configs/$name" ]; then
-            ! blocked "$name" || die "$barrier changed while installing; nothing was changed, rerun to check it again"
-            err=$(mkdir -p "$work/${name%/*}" "$dir/${name%/*}" 2>&1) ||
-                die "cannot create $dir/${name%/*}: $err"
-        fi
-        err=$(cat "$src/$from" 2>&1 >"$work/$name") || die "cannot write $work/$name: $err"
-    done
-    # Every backup before the first rename, so that a backup that fails
-    # stops the run with nothing replaced.
-    for name in "$@"; do
-        load "$name"
-        if [ "$action" = edited ] && [ "$link" = 0 ]; then
-            backup "$name"
-            kept=$b_path
-            store "$name"
-        fi
-    done
-    for name in "$@"; do
-        load "$name"
-        [ "$action" != current ] || continue
-        dest=$dir/$name
-        note=
-        if [ "$action" = install ]; then
-            verb=installed
-        elif [ "$link" = 1 ]; then
-            verb=updated note=" (replaced a symlink; its target is untouched)"
-        elif [ "$action" = edited ]; then
-            verb=updated note=" (kept the edited file as $kept)"
-        else
-            verb=updated
-        fi
-        # Narrow the window for an edit made since classify read the file.
-        if ! unchanged "$name"; then
-            if [ -e "$dest" ]; then
-                read_bytes "$dest"
-                current=$bytes
-                read_bytes "$work/$name"
-                [ "$current" != "$bytes" ] || continue # another run installed it meanwhile
-            fi
-            die "$dest changed while installing; nothing more was changed, rerun to check it again"
-        fi
-        [ ! -d "$dest" ] || die "$dest is a directory or a link to one; remove it and rerun"
-        err=$(mv -f "$work/$name" "$dest" 2>&1) || die "cannot rename $work/$name to $dest: $err"
-        say "$verb $dest$note"
-        wrote=1
-    done
-fi
+# put FILE: write into FILE the source's bytes that classify read. A source
+# that changed since, by a git pull say, must not end up in a record.
+put() {
+    err=$(cat "$src/$from" 2>&1 >"$1") || die "cannot write $1: $err"
+    read_bytes "$1"
+    [ "$bytes" = "$upstream" ] ||
+        die "$src/$from changed while installing; nothing was changed, rerun to check it again"
+}
 
-# Records last: a run that stops before here leaves files the next run finds
-# current, never a record newer than the file it describes.
+# Stage every new file and record beside the one it replaces.
 for name in "$@"; do
     load "$name"
-    [ "$stale" = 1 ] || continue
     source_of "$name"
-    partial=$(mktemp "$record_dir/.record.XXXXXX" 2>/dev/null) ||
-        die "cannot write a record in $record_dir; the next run writes it"
-    err=$(cat "$src/$from" 2>&1 >"$partial") || die "cannot write $partial: $err"
-    err=$(mv -f "$partial" "$record_dir/$name" 2>&1) ||
-        die "cannot rename $partial to $record_dir/$name: $err"
-    partial=
+    if [ "$action" != current ]; then
+        ! blocked "$name" || die "$barrier changed while installing; nothing was changed, rerun to check it again"
+        parent=$dir/$name
+        parent=${parent%/*}
+        if [ ! -d "${parent:-/}" ]; then
+            err=$(mkdir -p "$parent" 2>&1) || die "cannot create $parent: $err"
+        fi
+        work=$(mktemp -d "$parent/.pymolscripts-install.XXXXXX" 2>/dev/null) ||
+            die "cannot create a temporary directory in ${parent:-/}"
+        put "$work/${name##*/}.new"
+    fi
+    if [ "$stale" = 1 ]; then
+        record=$record_dir/$name
+        partial=$(mktemp "${record%/*}/.record.XXXXXX" 2>/dev/null) ||
+            die "cannot write a record in ${record%/*}; nothing was changed"
+        put "$partial"
+    fi
+    store "$name"
+done
+
+# Every backup before the first rename, so that a backup that fails
+# stops the run with nothing replaced.
+for name in "$@"; do
+    load "$name"
+    if [ "$action" = edited ] && [ "$link" = 0 ]; then
+        backup "$name"
+        kept=$b_path
+        store "$name"
+    fi
+done
+
+# replace NAME: rename the staged file to DIR/NAME and set `verb` and `note`
+# to what there is to say, unless another run installed it meanwhile.
+replace() {
+    dest=$dir/$1
+    # Narrow the window for an edit made since classify read the file.
+    if ! unchanged "$1"; then
+        if [ -e "$dest" ]; then
+            read_bytes "$dest"
+            [ "$bytes" != "$upstream" ] || return 0
+        fi
+        die "$dest changed while installing; nothing more was changed, rerun to check it again"
+    fi
+    [ ! -d "$dest" ] || die "$dest is a directory or a link to one; remove it and rerun"
+    err=$(mv -f "$work/${1##*/}.new" "$dest" 2>&1) || die "cannot rename $work/${1##*/}.new to $dest: $err"
+    verb=updated
+    if [ "$action" = install ]; then
+        verb=installed
+    elif [ "$link" = 1 ]; then
+        note=" (replaced a symlink; its target is untouched)"
+    elif [ "$action" = edited ]; then
+        note=" (kept the edited file as $kept)"
+    fi
+}
+
+# Each record right after its file, and only then the message: a file without
+# its record would look edited to a later run. From here on a signal, or a
+# reader of the messages that is gone, no longer stops the run.
+trap '' HUP INT TERM PIPE
+wrote=0
+for name in "$@"; do
+    load "$name"
+    verb=
+    note=
+    [ "$action" = current ] || replace "$name"
+    if [ "$stale" = 1 ]; then
+        err=$(mv -f "$partial" "$record_dir/$name" 2>&1) ||
+            die "cannot rename $partial to $record_dir/$name: $err"
+    fi
+    [ -n "$verb" ] || continue
+    say "$verb $dir/$name$note"
+    wrote=1
 done
 
 [ "$wrote" = 1 ] || say "$files_shown in $dir_shown are already current"

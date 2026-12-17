@@ -87,12 +87,14 @@ class ConfigServer:
 
     def __init__(self):
         self.files = {}
+        self.hooks = {}  # url path: called once, before that path is served
         self.requests = []
         owner = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 owner.requests.append(self.path)
+                owner.hooks.pop(self.path, lambda: None)()
                 body = owner.files.get(self.path)
                 if body is None:
                     self.send_error(404)
@@ -228,6 +230,19 @@ class InstallerBase:
         self.assertEqual(result.stdout, b"", "a stopped run reported a change")
         return result
 
+    def run_with_volume(self, volume, mountpoint, script, *args):
+        """Run an installer that sees `volume` mounted at `mountpoint`, as a
+        container does: a rename or hard link from one to the other fails even
+        though both are on one file system."""
+        bwrap = shutil.which("bwrap")
+        mount = [bwrap, "--dev-bind", "/", "/", "--bind", str(volume), str(mountpoint)]
+        if bwrap is None or subprocess.run([*mount, "true"], capture_output=True).returncode != 0:
+            self.skipTest("mounting a volume needs a working bwrap")
+        return subprocess.run(
+            [*mount, *self.command(script, list(args))],
+            env=self.env, stdin=subprocess.DEVNULL, capture_output=True, timeout=180,
+        )
+
     def symlink(self, target, link, target_is_directory=False):
         try:
             os.symlink(target, link, target_is_directory)
@@ -321,9 +336,15 @@ class InstallerBase:
         """`directory` holds exactly `files`, each recorded, and nothing else."""
         self.assert_installed(directory, files)
         self.assertEqual(self.files_in(directory), set(files))
-        self.assertEqual(list(directory.glob(".pymolscripts-install*")), [])
         self.assert_recorded(directory, files)
+        self.assert_nothing_staged(directory)
         self.assert_no_temp_left()
+
+    def assert_nothing_staged(self, directory):
+        """No staging directory or record in the making is left anywhere."""
+        left = [p for top in (directory, self.state_root)
+                for pattern in (".pymolscripts-install*", ".record*") for p in top.rglob(pattern)]
+        self.assertEqual(left, [])
 
     @staticmethod
     def snapshot(directory):

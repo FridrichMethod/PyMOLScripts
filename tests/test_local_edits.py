@@ -12,6 +12,7 @@ Run from the repository root:  python3 -m unittest discover -s tests -v
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -702,22 +703,130 @@ class LocalEditContract(InstallerBase):
         self.assertEqual(result.returncode, 1, self.describe(result))
         self.assertFalse(self.prefix.exists(), "wrote into DIR")
 
+    def locked(self, directory, mode):
+        """Give `directory` a mode that keeps the installer from writing there."""
+        os.chmod(directory, mode)
+        self.addCleanup(os.chmod, directory, 0o700)
+
     @unittest.skipUnless(CAN_CHMOD, "needs POSIX permissions and a non-root user")
-    def test_records_are_written_after_the_renames(self):
-        # A failure between the renames and the records must not leave a
-        # record newer than the file, which the next run would call an edit.
-        self.install_v1_then_publish_v2()
-        record_dir = self.record_path(self.prefix, NAMES[0]).parent
-        os.chmod(record_dir, 0o500)
-        self.addCleanup(os.chmod, record_dir, 0o700)
-        result = self.run_installer(self.lone(), self.prefix_flag, str(self.prefix))
+    def test_unwritable_records_replace_nothing(self):
+        # A file replaced without its record would look edited to a later run.
+        self.install_old_skill_then_publish_new()
+        for name in (NAMES[0], SKILLS["claude"][0]):
+            with self.subTest(name=name):
+                record_dir = self.record_path(self.prefix, name).parent
+                self.locked(record_dir, 0o500)
+                result = self.run_installer(self.lone(), *self.client_args())
+                os.chmod(record_dir, 0o700)
+                self.assertEqual(result.returncode, 1, self.describe(result))
+                self.assertIn(str(record_dir), result.stderr.decode())
+                self.assert_holds(self.prefix, with_skill("v1"))
+        self.install(self.lone(), *self.client_args())
+        self.assert_holds(self.prefix, with_skill("v2"))
+
+    @unittest.skipUnless(CAN_CHMOD, "needs POSIX permissions and a non-root user")
+    def test_unwritable_skill_directory_replaces_nothing(self):
+        for name in SKILLS["claude"] + SKILLS["codex"][1:]:
+            for mode in (0o555, 0o444, 0):
+                with self.subTest(name=name, mode=oct(mode)):
+                    shutil.rmtree(self.prefix, ignore_errors=True)
+                    shutil.rmtree(self.state_root, ignore_errors=True)
+                    self.install_old_skill_then_publish_new()
+                    skill = (self.prefix / name).parent
+                    self.locked(skill, mode)
+                    result = self.run_installer(self.lone(), *self.client_args())
+                    os.chmod(skill, 0o700)
+                    self.assertEqual(result.returncode, 1, self.describe(result))
+                    self.assertEqual(result.stdout, b"")
+                    self.assertIn(str(skill), result.stderr.decode())
+                    self.assert_holds(self.prefix, with_skill("v1"))
+                    # Nothing looks edited to a later version, with or without
+                    # the skill, whether or not the directory is writable yet.
+                    os.chmod(skill, mode)
+                    self.server.publish("testref", with_skill("v3"))
+                    self.install(self.lone(), self.prefix_flag, str(self.prefix))
+                    self.assert_installed(self.prefix, configs("v3"))
+                    os.chmod(skill, 0o700)
+                    self.install(self.lone(), *self.client_args())
+                    self.assert_holds(self.prefix, with_skill("v3"))
+
+    @unittest.skipUnless(CAN_CHMOD, "needs POSIX permissions and a non-root user")
+    def test_unwritable_directory_stops_a_first_install_too(self):
+        skill = (self.prefix / SKILLS["claude"][0]).parent
+        skill.mkdir(parents=True)
+        self.locked(skill, 0o555)
+        self.server.publish("testref", with_skill("v1"))
+        result = self.run_installer(self.lone(), *self.client_args())
         self.assertEqual(result.returncode, 1, self.describe(result))
-        self.assert_installed(self.prefix, self.v2)
-        os.chmod(record_dir, 0o700)
-        self.assert_recorded(self.prefix, self.v1)
-        result = self.install(self.lone(), self.prefix_flag, str(self.prefix))
-        self.assertIn("already current", result.stdout.decode())
-        self.assert_recorded(self.prefix, self.v2)
+        self.assertEqual(self.files_in(self.prefix), set())
+        self.assertEqual(self.files_in(self.state_root), set())
+        self.server.publish("testref", with_skill("v2"))
+        self.install(self.lone(), self.prefix_flag, str(self.prefix))
+        self.assert_installed(self.prefix, configs("v2"))
+
+    def assert_stopped_part_way(self, replaced, kept):
+        """Every file in `replaced` is v2 and the rest v1, each with its own
+        record, so that after `kept` is restored v3 finds no edit."""
+        files = {**with_skill("v1"), **{name: with_skill("v2")[name] for name in replaced}}
+        self.assert_recorded(self.prefix, files)
+        self.assert_installed(self.prefix, {k: v for k, v in files.items() if k not in kept})
+        self.seed(self.prefix, {name: files[name] for name in kept})
+        result = self.install(self.checkout(with_skill("v3"), "v3"), *self.client_args())
+        self.assertEqual(len(result.stdout.decode().splitlines()), len(files))
+        self.assert_installed(self.prefix, with_skill("v3"))
+        self.assert_recorded(self.prefix, with_skill("v3"))
+
+    # --- separate mounts ------------------------------------------------------
+
+    def check_volume(self, before, *options, backups=()):
+        """Update from v1 to v2 with .claude on a volume of its own, where the
+        skill file is what `before(path)` made it."""
+        volume = self.root / "volume"
+        path = volume / SKILLS["claude"][0].split("/", 1)[1]
+        for top in (self.prefix, self.state_root, volume):
+            shutil.rmtree(top, ignore_errors=True)
+        path.parent.mkdir(parents=True)
+        (self.prefix / ".claude").mkdir(parents=True)
+        self.write_record(self.prefix, with_skill("v1"))
+        self.seed(self.prefix, with_skill("v1", "codex"))
+        before(path)
+        result = self.run_with_volume(
+            volume, self.prefix / ".claude", self.lone(), *self.client_args(), *options
+        )
+        self.assertEqual(result.returncode, 0, self.describe(result))
+        files = with_skill("v2")
+        self.assert_installed(self.prefix, with_skill("v2", "codex"))
+        self.assert_recorded(self.prefix, files)
+        self.assertFalse(path.is_symlink())
+        self.assertEqual(path.read_bytes(), files[SKILLS["claude"][0]])
+        self.assert_nothing_staged(self.prefix)
+        self.assert_nothing_staged(volume)
+        found = [p.read_bytes() for p in path.parent.glob("SKILL.md.local-*")]
+        self.assertEqual(found, list(backups))
+        return result
+
+    def test_skill_on_a_separate_mount_is_replaced_by_rename(self):
+        self.server.publish("testref", with_skill("v2"))
+        old = with_skill("v1")[SKILLS["claude"][0]]
+        mine = self.root / "mine.md"
+        with self.subTest("missing"):
+            self.check_volume(lambda path: None)
+        with self.subTest("installed before"):
+            self.check_volume(lambda path: path.write_bytes(old))
+        with self.subTest("edited"):
+            self.check_volume(
+                lambda path: path.write_bytes(b"mine\n"), self.force_flag, backups=[b"mine\n"]
+            )
+        for body, options in ((old, ()), (b"my own skill\n", (self.force_flag,))):
+            with self.subTest("link", body=body):
+                mine.write_bytes(body)
+                result = self.check_volume(lambda path: self.symlink(str(mine), str(path)), *options)
+                self.assertIn("its target is untouched", result.stdout.decode())
+                self.assertEqual(mine.read_bytes(), body, "wrote through the link")
+        with self.subTest("dangling link"):
+            mine.unlink()
+            self.check_volume(lambda path: self.symlink(str(mine), str(path)))
+            self.assertFalse(mine.exists(), "created the target of a dangling link")
 
 
 @unittest.skipIf(ON_WINDOWS, "install.sh is the POSIX installer")
@@ -770,6 +879,113 @@ class ShLocalEditTests(ShRunner, LocalEditContract, unittest.TestCase):
         self.assertEqual(result.returncode, 1, self.describe(result))
         self.assert_installed(self.prefix, self.v1)
         self.assert_recorded(self.prefix, self.v1)
+
+    def run_while(self, body, tool, rc="v1"):
+        """Update from v1 to v2, both from checkouts, with `tool` wrapped to
+        run `body` first. The installer gets a process group of its own, so
+        `body` can signal it and all it started with kill ... 0. `rc` is the
+        version in DIR/.pymolrc, whose record says v1."""
+        for leftover in ("v1", "next", "wrapped", "prefix", "state"):
+            shutil.rmtree(self.root / leftover, ignore_errors=True)
+        self.install(self.checkout(with_skill("v1"), "v1"), *self.client_args())
+        self.seed(self.prefix, {".pymolrc": configs(rc)[".pymolrc"]})
+        script = self.checkout(with_skill("v2"), "next")
+        env = dict(self.env, PATH=self.wrapped_path(body, tool))
+
+        def default_signals():  # a shell cannot trap what was ignored when it started
+            for name in ("HUP", "INT", "TERM"):
+                signal.signal(getattr(signal, f"SIG{name}"), signal.SIG_DFL)
+
+        return self.run_installer(
+            script, *self.client_args(), env=env,
+            start_new_session=True, preexec_fn=default_signals,
+        )
+
+    def test_failure_part_way_leaves_records_that_match(self):
+        claude = SKILLS["claude"][0]
+        result = self.run_while(
+            f"case $last in */.codex/*/openai.yaml) echo mine >'{self.prefix / claude}' ;; esac", "mv"
+        )
+        self.assertEqual(result.returncode, 1, self.describe(result))
+        self.assertIn("changed while installing", result.stderr.decode())
+        self.assertEqual((self.prefix / claude).read_bytes(), b"mine\n")
+        self.assert_nothing_staged(self.prefix)
+        self.assert_stopped_part_way((*NAMES, *SKILLS["codex"]), [claude])
+
+    def test_kill_part_way_leaves_records_that_match(self):
+        # Killed before the third file is renamed: the first two have records.
+        result = self.run_while(
+            f"case $last in '{self.prefix}/.codex/'*) kill -9 0 ;; esac", "mv"
+        )
+        self.assertEqual(result.returncode, -9, self.describe(result))
+        for top in (self.prefix, self.state_root):  # nothing could clean up
+            for left in [*top.rglob(".pymolscripts-install*"), *top.rglob(".record.*")]:
+                shutil.rmtree(left) if left.is_dir() else left.unlink()
+        self.assert_stopped_part_way(NAMES, [])
+
+    def test_signal_while_staging_replaces_nothing_and_leaves_nothing(self):
+        for name in ("HUP", "INT", "TERM"):
+            with self.subTest(signal=name):
+                result = self.run_while(
+                    f"case $last in */next/skills/*/openai.yaml) kill -s {name} 0 ;; esac", "cat"
+                )
+                self.assertEqual(result.returncode, 1, self.describe(result))
+                self.assertEqual(result.stdout, b"")
+                self.assert_holds(self.prefix, with_skill("v1"))
+
+    def test_signal_while_replacing_does_not_separate_a_file_from_its_record(self):
+        result = self.run_while(
+            "[ -e \"$done\" ] || { : >\"$done\"; kill -s TERM 0; kill -s INT 0; }", "mv"
+        )
+        self.assertEqual(result.returncode, 0, self.describe(result))
+        self.assertTrue((self.root / "wrapped.done").exists())
+        self.assert_holds(self.prefix, with_skill("v2"))
+
+    def test_reader_that_stops_reading_does_not_stop_the_update(self):
+        self.install(self.checkout(with_skill("v1"), "v1"), *self.client_args())
+        script = self.checkout(with_skill("v2"), "next")
+        read, write = os.pipe()
+        os.close(read)
+        try:
+            result = subprocess.run(
+                self.command(script, list(self.client_args())), env=self.env,
+                stdin=subprocess.DEVNULL, stdout=write, stderr=subprocess.PIPE, timeout=180,
+            )
+        finally:
+            os.close(write)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_holds(self.prefix, with_skill("v2"))
+
+    def test_source_that_changes_after_it_was_read_is_not_recorded(self):
+        # A git pull while the installer runs; mktemp is first called after
+        # classify. A record newer than the file would make it look edited.
+        rc = self.root / "next" / "configs" / ".pymolrc"
+        pull = f"[ -e '{rc}.old' ] || {{ cp '{rc}' '{rc}.old'; echo newer >>'{rc}'; }}"
+        for version in ("v1", "v2"):  # an update, and a current file to record
+            with self.subTest(rc=version):
+                result = self.run_while(pull, "mktemp", rc=version)
+                self.assertEqual(result.returncode, 1, self.describe(result))
+                self.assertIn(f"{rc} changed while installing", result.stderr.decode())
+                self.assert_installed(
+                    self.prefix, {**with_skill("v1"), ".pymolrc": configs(version)[".pymolrc"]}
+                )
+                self.assert_recorded(self.prefix, with_skill("v1"))
+                self.assert_nothing_staged(self.prefix)
+
+    def test_every_backup_is_made_before_the_first_replacement(self):
+        claude = SKILLS["claude"][0]
+        self.install_old_skill_then_publish_new()
+        self.seed(self.prefix, {".pymolrc": b"mine\n", claude: b"mine\n"})
+        refuse = "case $last in */.claude/*) echo 'ln: no hard links here' >&2; exit 1 ;; esac"
+        env = dict(self.env, PATH=self.wrapped_path(refuse, "ln"))
+        result = self.run_installer(self.lone(), *self.client_args(), "--force", env=env)
+        self.assertEqual(result.returncode, 1, self.describe(result))
+        self.assertIn(f"hard links in {(self.prefix / claude).parent} ", result.stderr.decode())
+        self.assert_installed(
+            self.prefix, {**with_skill("v1"), ".pymolrc": b"mine\n", claude: b"mine\n"}
+        )
+        self.assert_recorded(self.prefix, with_skill("v1"))
+        self.assert_nothing_staged(self.prefix)
 
     def test_client_directory_replaced_by_a_link_meanwhile_is_not_written_through(self):
         # od plays another user right after the preflight; mv does so between
@@ -856,10 +1072,12 @@ class ShLocalEditTests(ShRunner, LocalEditContract, unittest.TestCase):
         record_dir = self.record_path(self.prefix, NAMES[0]).parent
         self.age(*(self.prefix / name for name in NAMES))
         self.age(*record_dir.iterdir(), record_dir)
-        records = self.tree(self.state_root)
 
-        def entries():  # DIR's own mtime shows the work directory that came and went
-            return {k: v for k, v in self.tree(self.prefix).items() if k != "."}
+        def entries():  # a directory's mtime shows what was staged in it
+            return [
+                {k: v for k, v in self.tree(top).items() if not (top / k).is_dir()}
+                for top in (self.prefix, self.state_root)
+            ]
 
         before = entries()
         refuse = 'echo "ln: failed to create hard link \'$last\': Operation not permitted" >&2; exit 1'
@@ -867,8 +1085,7 @@ class ShLocalEditTests(ShRunner, LocalEditContract, unittest.TestCase):
         result = self.run_installer(self.lone(), "--prefix", str(self.prefix), "--force", env=env)
         self.assertEqual(result.returncode, 1, self.describe(result))
         self.assertIn("hard link", result.stderr.decode())
-        self.assertEqual(entries(), before, "changed DIR")
-        self.assertEqual(self.tree(self.state_root), records, "wrote a record")
+        self.assertEqual(entries(), before, "changed DIR or a record")
         self.assert_no_temp_left(self.prefix)
 
     def test_record_dir_defaults_to_home_local_state(self):
@@ -1035,6 +1252,49 @@ class PowerShellLocalEditContract(PowerShellRunner, LocalEditContract):
             function, listing,
         )
         self.assertEqual(out.splitlines(), [f"{i} 0 True" for i in range(len(words))])
+
+    def update_while_the_legacy_ref_is_fetched(self, meanwhile, *options, edited=()):
+        """Update from v1 to v2 where an unrecorded .pymolrc.py needs the
+        legacy ref: `meanwhile` runs when it is fetched, after the installer
+        has read every file and before it writes any."""
+        self.write_record(self.prefix, {k: v for k, v in with_skill("v1").items() if k != ".pymolrc.py"})
+        self.seed(self.prefix, {**with_skill("v1"), **dict.fromkeys(edited, b"mine\n")})
+        self.server.publish("testref", with_skill("v2"))
+        ref = legacy_ref(self.script_name)
+        self.server.publish(ref, configs("v1"))
+        self.server.hooks[f"/base/{ref}/configs/.pymolrc.py"] = meanwhile
+        result = self.run_installer(self.lone(), *self.client_args(), *options)
+        self.assertEqual(self.server.hooks, {}, "the legacy ref was not fetched")
+        return result
+
+    def test_failure_part_way_leaves_records_that_match(self):
+        claude = SKILLS["claude"][0]
+        result = self.update_while_the_legacy_ref_is_fetched(
+            lambda: (self.prefix / claude).write_bytes(b"mine\n")
+        )
+        self.assertEqual(result.returncode, 1, self.describe(result))
+        self.assertIn("changed while installing", result.stderr.decode())
+        self.assertEqual((self.prefix / claude).read_bytes(), b"mine\n")
+        self.assert_nothing_staged(self.prefix)
+        self.assert_stopped_part_way((*NAMES, *SKILLS["codex"]), [claude])
+
+    @unittest.skipUnless(CAN_CHMOD, "needs POSIX permissions and a non-root user")
+    def test_every_backup_is_made_before_the_first_replacement(self):
+        # The second edited file can be read when it is compared but no longer
+        # when it is to be backed up.
+        edited = (".pymolrc", SKILLS["claude"][0])
+        claude = self.prefix / edited[1]
+        result = self.update_while_the_legacy_ref_is_fetched(
+            lambda: claude.chmod(0), self.force_flag, edited=edited
+        )
+        claude.chmod(0o600)
+        self.assertEqual(result.returncode, 1, self.describe(result))
+        self.assertIn(str(claude), result.stderr.decode())
+        self.assertEqual(result.stdout, b"")
+        self.assert_installed(
+            self.prefix, {**with_skill("v1"), **dict.fromkeys(edited, b"mine\n")}
+        )
+        self.assert_nothing_staged(self.prefix)
 
     @unittest.skipIf(ON_WINDOWS, "id(1) plays the other user on Linux and macOS only")
     def test_client_directory_replaced_by_a_link_meanwhile_is_not_written_through(self):
