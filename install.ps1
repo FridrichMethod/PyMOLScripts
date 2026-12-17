@@ -476,7 +476,7 @@ while ($i -lt $args.Count) {
     if ($arg -match '^(-|--)client$') {
         if ($i + 1 -ge $args.Count) { Exit-Usage '-Client needs codex, claude or all' }
         $Client = [string]$args[$i + 1]
-        if (@('codex', 'claude', 'all') -notcontains $Client) {
+        if (@('codex', 'claude', 'all') -cnotcontains $Client) { # as install.sh does
             Exit-Usage "-Client needs codex, claude or all: '$Client'"
         }
         $i += 2

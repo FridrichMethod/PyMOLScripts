@@ -382,6 +382,7 @@ class ShRunner:
         ["--client"],
         ["--client", ""],
         ["--client", "bogus"],
+        ["--client", "CODEX"],
         ["--client="],
         ["--client=bogus"],
         ["--client", "all", "extra"],
@@ -407,6 +408,7 @@ class PowerShellRunner:
         ["-Bogus"],
         ["-Client"],
         ["-Client", "bogus"],
+        ["-Client", "CODEX"],
         ["-Client", "all", "extra"],
         ["extra"],
     )
