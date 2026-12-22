@@ -23,8 +23,8 @@ NAMES = (".pymolrc", ".pymolrc.py")
 # What each --client value adds: files relative to DIR, as both installers name
 # them. openai.yaml is Codex metadata, so Claude Code does not get it.
 CODEX_SKILL = (
-    ".codex/skills/pymol-figures/SKILL.md",
-    ".codex/skills/pymol-figures/agents/openai.yaml",
+    ".agents/skills/pymol-figures/SKILL.md",
+    ".agents/skills/pymol-figures/agents/openai.yaml",
 )
 CLAUDE_SKILL = (".claude/skills/pymol-figures/SKILL.md",)
 SKILLS = {"codex": CODEX_SKILL, "claude": CLAUDE_SKILL, "all": CODEX_SKILL + CLAUDE_SKILL}

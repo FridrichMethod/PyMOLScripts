@@ -2,10 +2,10 @@
 # DIR\.pymolrc and DIR\.pymolrc.py, where DIR is -Prefix or %USERPROFILE%
 # ($HOME on Linux and macOS). With -Client, also install the agent skill
 # skills/pymol-figures for that client:
-#   codex   DIR\.codex\skills\pymol-figures\SKILL.md and agents\openai.yaml
+#   codex   DIR\.agents\skills\pymol-figures\SKILL.md and agents\openai.yaml
 #   claude  DIR\.claude\skills\pymol-figures\SKILL.md
 #   all     both
-# Without it, nothing is created or changed in DIR\.codex and DIR\.claude.
+# Without it, nothing is created or changed in DIR\.agents and DIR\.claude.
 # Native Windows counterpart of install.sh; runs on PowerShell 7 (pwsh) and
 # Windows PowerShell 5.1.
 #
@@ -51,7 +51,7 @@
 #
 # Each changed file is written to a temporary directory in the directory it
 # belongs in and renamed into place, which replaces a symlink instead of
-# writing through it, also where DIR\.codex or DIR\.claude is a mount of its
+# writing through it, also where DIR\.agents or DIR\.claude is a mount of its
 # own. Nothing is renamed until every file was fetched and every new file,
 # record and backup is written, so a directory that cannot be written to stops
 # the run with nothing replaced. Each file's record is then renamed into place
@@ -106,7 +106,7 @@ function Write-Usage {
         "  -Prefix DIR  absolute directory to install into (default: $HomeShown)"
         '  -Client codex|claude|all'
         '               also install the pymol-figures skill in'
-        '               DIR\.codex\skills, DIR\.claude\skills or both'
+        '               DIR\.agents\skills, DIR\.claude\skills or both'
         '  -Force       overwrite local edits, first copying each edited file to'
         '               DIR\<name>.local-yyyyMMddHHmmss'
         '  -Help        show this help and exit'
@@ -523,7 +523,7 @@ $Names = $Configs
 $FilesShown = '.pymolrc and .pymolrc.py'
 if ($null -ne $Client) { $FilesShown = '.pymolrc, .pymolrc.py and the pymol-figures skill' }
 if (@('codex', 'all') -contains $Client) {
-    $skill = [IO.Path]::Combine('.codex', 'skills', 'pymol-figures')
+    $skill = [IO.Path]::Combine('.agents', 'skills', 'pymol-figures')
     $Names += [IO.Path]::Combine($skill, 'SKILL.md')
     $Names += [IO.Path]::Combine($skill, 'agents', 'openai.yaml')
 }

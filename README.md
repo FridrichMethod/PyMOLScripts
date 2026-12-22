@@ -136,8 +136,8 @@ of the startup directory. To restore a backup, copy the desired
 `<name>.local-...` file back to its original name. Remove only the matching
 pair of record files under `pymolscripts/installed/` if you want to
 forget that installation. To remove the skill, move the `pymol-figures`
-directories out of `~/.codex/skills/` and `~/.claude/skills/`. Their records
-are under `.codex/` and `.claude/` beside that pair. Keep any personal files
+directories out of `~/.agents/skills/` and `~/.claude/skills/`. Their records
+are under `.agents/` and `.claude/` beside that pair. Keep any personal files
 in `~/Pymol-script-repo`. The hook's disposable cache files are
 `pymolscripts/colorbrewer.json` and `.pymol_script_repo_last_update` under
 `$XDG_CACHE_HOME` or `~/.cache`.
@@ -252,7 +252,7 @@ together with the startup files, when you name a client.
 
 | Linux and macOS | Windows | Installs |
 | --- | --- | --- |
-| `--client codex` | `-Client codex` | `~/.codex/skills/pymol-figures/` |
+| `--client codex` | `-Client codex` | `~/.agents/skills/pymol-figures/` |
 | `--client claude` | `-Client claude` | `~/.claude/skills/pymol-figures/` |
 | `--client all` | `-Client all` | both |
 

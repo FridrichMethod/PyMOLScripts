@@ -904,7 +904,7 @@ class ShLocalEditTests(ShRunner, LocalEditContract, unittest.TestCase):
     def test_failure_part_way_leaves_records_that_match(self):
         claude = SKILLS["claude"][0]
         result = self.run_while(
-            f"case $last in */.codex/*/openai.yaml) echo mine >'{self.prefix / claude}' ;; esac", "mv"
+            f"case $last in */.agents/*/openai.yaml) echo mine >'{self.prefix / claude}' ;; esac", "mv"
         )
         self.assertEqual(result.returncode, 1, self.describe(result))
         self.assertIn("changed while installing", result.stderr.decode())
@@ -915,7 +915,7 @@ class ShLocalEditTests(ShRunner, LocalEditContract, unittest.TestCase):
     def test_kill_part_way_leaves_records_that_match(self):
         # Killed before the third file is renamed: the first two have records.
         result = self.run_while(
-            f"case $last in '{self.prefix}/.codex/'*) kill -9 0 ;; esac", "mv"
+            f"case $last in '{self.prefix}/.agents/'*) kill -9 0 ;; esac", "mv"
         )
         self.assertEqual(result.returncode, -9, self.describe(result))
         for top in (self.prefix, self.state_root):  # nothing could clean up

@@ -155,7 +155,7 @@ class InstallerContract(InstallerBase):
         self.install(script)
         self.assert_installed(self.home, files)
         self.assert_recorded(self.home, files)
-        for client_dir in (".codex", ".claude"):
+        for client_dir in (".agents", ".claude"):
             self.assertFalse((self.home / client_dir).exists(), f"created {client_dir}")
         self.assertEqual([path for path in self.server.requests if "skills" in path], [])
 
@@ -271,8 +271,8 @@ class InstallerContract(InstallerBase):
     def test_other_files_in_the_skill_directory_are_left_alone(self):
         files = with_skill("new")
         mine = {
-            ".codex/skills/pymol-figures/notes.md": b"mine\n",
-            ".codex/skills/other/SKILL.md": b"other\n",
+            ".agents/skills/pymol-figures/notes.md": b"mine\n",
+            ".agents/skills/other/SKILL.md": b"other\n",
             ".claude/settings.json": b"{}\n",
         }
         self.seed(self.prefix, mine)

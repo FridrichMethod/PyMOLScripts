@@ -2,10 +2,10 @@
 # Install the PyMOL startup files configs/.pymolrc and configs/.pymolrc.py as
 # DIR/.pymolrc and DIR/.pymolrc.py, where DIR is --prefix or $HOME. With
 # --client, also install the agent skill skills/pymol-figures for that client:
-#   codex   DIR/.codex/skills/pymol-figures/SKILL.md and agents/openai.yaml
+#   codex   DIR/.agents/skills/pymol-figures/SKILL.md and agents/openai.yaml
 #   claude  DIR/.claude/skills/pymol-figures/SKILL.md
 #   all     both
-# Without it, nothing is created or changed in DIR/.codex and DIR/.claude.
+# Without it, nothing is created or changed in DIR/.agents and DIR/.claude.
 #
 #   (installer=$(curl -fsSL https://raw.githubusercontent.com/FridrichMethod/PyMOLScripts/main/install.sh) &&
 #     [ -n "$installer" ] && printf '%s\n' "$installer" | sh -s)
@@ -49,7 +49,7 @@
 #
 # Each changed file is written to a temporary directory in the directory it
 # belongs in and renamed into place, which replaces a symlink instead of
-# writing through it, also where DIR/.codex or DIR/.claude is a mount of its
+# writing through it, also where DIR/.agents or DIR/.claude is a mount of its
 # own. Nothing is renamed until every file was fetched and every new file,
 # record and backup is written, so a directory that cannot be written to stops
 # the run with nothing replaced. Each file's record is then renamed into place
@@ -89,7 +89,7 @@ Options:
   --prefix DIR  absolute directory to install into (default: $HOME)
   --client codex|claude|all
                 also install the pymol-figures skill in
-                DIR/.codex/skills, DIR/.claude/skills or both
+                DIR/.agents/skills, DIR/.claude/skills or both
   --force       overwrite local edits, first copying each edited file to
                 DIR/<name>.local-YYYYmmddHHMMSS
   -h, --help    show this help and exit
@@ -229,8 +229,8 @@ files_shown='.pymolrc and .pymolrc.py'
 [ -z "$client" ] || files_shown='.pymolrc, .pymolrc.py and the pymol-figures skill'
 case $client in
     codex | all)
-        set -- "$@" .codex/skills/pymol-figures/SKILL.md \
-            .codex/skills/pymol-figures/agents/openai.yaml
+        set -- "$@" .agents/skills/pymol-figures/SKILL.md \
+            .agents/skills/pymol-figures/agents/openai.yaml
         ;;
 esac
 case $client in
@@ -522,8 +522,8 @@ slot_of() {
     case $1 in
         .pymolrc) slot=rc_ ;;
         .pymolrc.py) slot=py_ ;;
-        .codex/*.md) slot=cx_ ;;
-        .codex/*) slot=cy_ ;;
+        .agents/*.md) slot=cx_ ;;
+        .agents/*) slot=cy_ ;;
         *) slot=cl_ ;;
     esac
 }
